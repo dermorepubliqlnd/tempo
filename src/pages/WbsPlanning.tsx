@@ -1116,6 +1116,8 @@ export default function WbsPlanning() {
   const [activeRevision, setActiveRevision] = useState<RevisionRow | null>(null);
   const [pendingClosure, setPendingClosure] = useState<ClosureRequestRow | null>(null);
   const [closureFormOpen, setClosureFormOpen] = useState(false);
+  // 2026-12-04 (Sandra): one "Request" button with Re-baseline / Close Project.
+  const [requestMenuOpen, setRequestMenuOpen] = useState(false);
   // 2026-09-07 (Sandra: Sign Off Date) -- project_closeouts.closed_at,
   // fetched in loadAll above. null until wbs_status is actually 'closed'.
   const [closeoutClosedAt, setCloseoutClosedAt] = useState<string | null>(null);
@@ -7467,18 +7469,60 @@ export default function WbsPlanning() {
                     </span>
                   )}
 
-                  {canRequestClosure && (
-                    <button
-                      className="btn-primary"
-                      disabled={workflowBusy || saving || hasUnsavedChanges}
-                      title={hasUnsavedChanges ? "Save your latest changes before requesting project closure." : "Prepare and submit a Project Closure request."}
-                      onClick={() => {
-                        setClosureFormOpen(true);
-                        window.setTimeout(() => document.getElementById("project-closure-section")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
-                      }}
-                    >
-                      Request Project Closure
-                    </button>
+                  {(canRequestClosure || canRequestRebaseline) && (
+                    <div style={{ position: "relative" }}>
+                      <button
+                        className="btn-primary"
+                        disabled={workflowBusy || saving || hasUnsavedChanges}
+                        title={hasUnsavedChanges ? "Save your latest changes before sending a request." : "Send a request for approval: re-baseline the plan or close the project."}
+                        onClick={() => setRequestMenuOpen((o) => !o)}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                      >
+                        Request <ChevronDown size={14} />
+                      </button>
+                      {requestMenuOpen && (
+                        <>
+                          <div onClick={() => setRequestMenuOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 40 }} />
+                          <div
+                            role="menu"
+                            style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", zIndex: 41, width: 280, background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 10, boxShadow: "0 8px 24px rgba(15,41,66,0.12)", padding: 6 }}
+                          >
+                            {([
+                              canRequestRebaseline && {
+                                key: "rebaseline",
+                                label: "Re-baseline…",
+                                hint: `Re-plan the remaining work as Baseline V${(activeBaseline?.version_number ?? 1) + 1}`,
+                                run: () => setRebaselineOpen(true),
+                              },
+                              canRequestClosure && {
+                                key: "close",
+                                label: "Close Project…",
+                                hint: "Prepare and submit a Project Closure request",
+                                run: () => {
+                                  setClosureFormOpen(true);
+                                  window.setTimeout(() => document.getElementById("project-closure-section")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
+                                },
+                              },
+                            ].filter(Boolean) as { key: string; label: string; hint: string; run: () => void }[]).map((it) => (
+                              <button
+                                key={it.key}
+                                role="menuitem"
+                                onClick={() => {
+                                  setRequestMenuOpen(false);
+                                  it.run();
+                                }}
+                                style={{ display: "block", width: "100%", textAlign: "left", background: "none", border: "none", borderRadius: 6, padding: "8px 10px", cursor: "pointer" }}
+                                onMouseEnter={(e) => (e.currentTarget.style.background = "var(--hover-bg)")}
+                                onMouseLeave={(e) => (e.currentTarget.style.background = "none")}
+                              >
+                                <span style={{ display: "block", fontSize: 12.5, fontWeight: 600, color: "var(--navy)" }}>{it.label}</span>
+                                <span style={{ display: "block", fontSize: 11, color: "var(--muted)", marginTop: 2 }}>{it.hint}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </div>
                   )}
 
                   {isActivePlan && !!pendingClosure && (
@@ -7503,17 +7547,6 @@ export default function WbsPlanning() {
                   {canReopenProject && (
                     <button className="btn-secondary" disabled={workflowBusy} onClick={handleReopenProject}>
                       Reopen Project
-                    </button>
-                  )}
-
-                  {canRequestRebaseline && (
-                    <button
-                      className="btn-secondary"
-                      disabled={workflowBusy || saving || hasUnsavedChanges}
-                      title={hasUnsavedChanges ? "Save your latest changes before requesting a re-baseline." : `Re-plan the remaining work as Baseline V${(activeBaseline?.version_number ?? 1) + 1}. Needs approval.`}
-                      onClick={() => setRebaselineOpen(true)}
-                    >
-                      Re-baseline
                     </button>
                   )}
 
