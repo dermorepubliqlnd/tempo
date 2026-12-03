@@ -176,6 +176,15 @@ begin
       v_a := coalesce(public.project_request_approver('start', p_requester), v_a);
     end if;
   end if;
+  -- Nobody above holds the right (e.g. the owner is the top of the line):
+  -- the top holder in the requester's own line, else the requester if they
+  -- are the top of the line (same as top-of-line auto-approvals).
+  if v_a is null then
+    v_a := public.r2_top_start_approver(p_requester);
+  end if;
+  if v_a is null and public.nearest_active_manager(p_requester) is null then
+    v_a := p_requester;
+  end if;
   return v_a;
 end;
 $$;
