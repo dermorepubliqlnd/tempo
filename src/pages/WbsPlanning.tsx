@@ -7490,13 +7490,13 @@ export default function WbsPlanning() {
                             {([
                               canRequestRebaseline && {
                                 key: "rebaseline",
-                                label: "Re-baseline…",
+                                label: "Re-baseline",
                                 hint: `Re-plan the remaining work as Baseline V${(activeBaseline?.version_number ?? 1) + 1}`,
                                 run: () => setRebaselineOpen(true),
                               },
                               canRequestClosure && {
                                 key: "close",
-                                label: "Close Project…",
+                                label: "Close Project",
                                 hint: "Prepare and submit a Project Closure request",
                                 run: () => {
                                   setClosureFormOpen(true);
