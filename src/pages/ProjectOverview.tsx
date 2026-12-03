@@ -87,6 +87,18 @@ export default function ProjectOverview() {
   const [holidayDates, setHolidayDates] = useState<string[]>([]);
   const [extensions, setExtensions] = useState<ExtensionRow[]>([]);
   const [timeEntries, setTimeEntries] = useState<TimeEntryLite[]>([]);
+  // phase240 (re-baseline): active baseline version; V2+ shows the V1 commitment too.
+  const [baselineVersion, setBaselineVersion] = useState<number>(1);
+  useEffect(() => {
+    if (!projectId) return;
+    supabase
+      .from("project_baselines")
+      .select("version_number")
+      .eq("project_id", projectId)
+      .eq("is_active", true)
+      .maybeSingle()
+      .then(({ data }) => setBaselineVersion((data as { version_number: number } | null)?.version_number ?? 1));
+  }, [projectId]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -383,7 +395,7 @@ export default function ProjectOverview() {
           <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", border: "1px solid var(--border)", borderRadius: 8, overflow: "hidden", marginBottom: 14 }}>
             {[
               ["Baseline Start", baselineStart ? formatDate(baselineStart) : "—"],
-              ["Baseline End", baselineEnd ? formatDate(baselineEnd) : "—"],
+              [baselineVersion > 1 ? `Baseline V${baselineVersion} End` : "Baseline End", baselineEnd ? formatDate(baselineEnd) : "—"],
               ["Forecast End", forecastEnd ? formatDate(forecastEnd) : "—"],
               ["Variance", varianceDays === 0 ? "On baseline" : `${varianceDays > 0 ? "+" : ""}${varianceDays} working day${Math.abs(varianceDays) === 1 ? "" : "s"}`],
             ].map(([label, value], i) => (
@@ -403,6 +415,17 @@ export default function ProjectOverview() {
               </div>
             ))}
           </div>
+
+          {baselineVersion > 1 && (project as { committed_end_date?: string | null } | null)?.committed_end_date && forecastEnd && (() => {
+            const v1 = ((project as { committed_end_date?: string | null }).committed_end_date as string).slice(0, 10);
+            const d = workingDayDelta(v1, forecastEnd.slice(0, 10), holidaySet);
+            return (
+              <div style={{ fontSize: 11, color: "var(--muted)", margin: "-6px 0 12px" }}>
+                Re-baselined to V{baselineVersion}. Initial commitment (V1) ended <strong style={{ color: "var(--navy)" }}>{formatDate(v1)}</strong>
+                {d !== 0 ? ` · forecast ${d > 0 ? "+" : ""}${d} working day${Math.abs(d) === 1 ? "" : "s"} vs V1` : " · forecast on V1"}.
+              </div>
+            );
+          })()}
 
           {baselineStart && baselineEnd && forecastEnd ? (
             <div style={{ padding: "2px 2px 0" }}>

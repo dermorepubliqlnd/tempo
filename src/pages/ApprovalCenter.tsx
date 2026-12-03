@@ -1,4 +1,5 @@
 import MultiSelectFilter from "../components/MultiSelectFilter";
+import RebaselineApprovalsPanel from "../components/RebaselineApprovalsPanel";
 import DateInput from "../components/DateInput";
 import ValidateCompletionModal from "../components/ValidateCompletionModal";
 import { Fragment, useEffect, useMemo, useState, type CSSProperties } from "react";
@@ -2243,6 +2244,7 @@ export default function ApprovalCenter({ summaryOnly = false }: { summaryOnly?: 
             })}
           </div>
         )}
+        <RebaselineApprovalsPanel meId={me?.id} compact />
       </div>
     );
   }
@@ -2280,6 +2282,8 @@ export default function ApprovalCenter({ summaryOnly = false }: { summaryOnly?: 
           </>
         );
       })()}
+
+      {tab !== "requests" && tab !== "auto" && <RebaselineApprovalsPanel meId={me?.id} />}
 
       <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 14, borderBottom: "1px solid var(--border)" }}>
         {([
