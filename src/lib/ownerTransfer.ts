@@ -5,8 +5,8 @@
 // enforces every rule; screens mirror them.
 import { IS_PREVIEW } from "./supabaseClient";
 
-// Preview only until release. AT RELEASE: set to true with phase242b.
-export const OWNER_TRANSFER_ENABLED = IS_PREVIEW;
+// RELEASED 2026-12-04 (Sandra: "apply to live now"), with phase242b on the database.
+export const OWNER_TRANSFER_ENABLED = true || IS_PREVIEW;
 
 export const OWNER_TRANSFER_REASONS: { value: string; label: string }[] = [
   { value: "phase_handover", label: "Phase handover (e.g. Design → Development)" },
