@@ -3,7 +3,7 @@ import OwnerTransfersPanel from "../components/OwnerTransfersPanel";
 import RebaselineApprovalsPanel from "../components/RebaselineApprovalsPanel";
 import DateInput from "../components/DateInput";
 import ValidateCompletionModal from "../components/ValidateCompletionModal";
-import { Fragment, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   CheckCircle2,
@@ -24,6 +24,7 @@ import {
   FilePen,
   UserCheck,
   ShieldAlert,
+  GitBranch,
 } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
 import { fetchAllRows } from "../lib/fetchAllRows";
@@ -256,7 +257,10 @@ function initials(name: string): string {
 // (the summary cards) and the color-coded pill/icon, kept separate from
 // typeLabel so the two extension sub-labels ("Task extension" / "Project
 // timeline extension") still filter and color together as one type.
-type ApprovalKind = "extension" | "time" | "correction" | "baseline" | "closure" | "task_completion";
+// "rebaseline" / "transfer" (phase240 / phase242, 4 Dec 2026): their own panels
+// (RebaselineApprovalsPanel / OwnerTransfersPanel) render inside a section like
+// the other types; they don't produce Row objects.
+type ApprovalKind = "extension" | "time" | "correction" | "baseline" | "closure" | "rebaseline" | "transfer" | "task_completion";
 
 // Same tone names index.css already defines for .status-pill.<tone> --
 // reused here for the summary-card icon squares too, so a request's
@@ -267,6 +271,8 @@ const KIND_META: Record<ApprovalKind, { label: string; pluralLabel: string; tone
   correction: { label: "Time Correction", pluralLabel: "Time Corrections", tone: "skyblue", icon: <FilePen size={13} /> },
   baseline: { label: "Start Project request", pluralLabel: "Start Project requests", tone: "purple", icon: <ShieldCheck size={13} /> },
   closure: { label: "Close Project request", pluralLabel: "Close Project requests", tone: "mint", icon: <FolderCheck size={13} /> },
+  rebaseline: { label: "Re-baseline request", pluralLabel: "Re-baseline requests", tone: "purple", icon: <GitBranch size={13} /> },
+  transfer: { label: "Ownership transfer", pluralLabel: "Ownership transfers", tone: "blue", icon: <UserCheck size={13} /> },
   task_completion: { label: "Task Completion", pluralLabel: "Task Validations", tone: "success", icon: <ListChecks size={13} /> },
 };
 
@@ -582,7 +588,7 @@ export default function ApprovalCenter({ summaryOnly = false }: { summaryOnly?: 
   // to null, meaning "All".
   const [kindFilter, setKindFilter] = useState<ApprovalKind | null>(() => {
     const k = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("kind");
-    return k && ["extension", "time", "correction", "baseline", "closure", "task_completion"].includes(k) ? (k as ApprovalKind) : null;
+    return k && ["extension", "time", "correction", "baseline", "closure", "rebaseline", "transfer", "task_completion"].includes(k) ? (k as ApprovalKind) : null;
   });
   const [search, setSearch] = useState("");
   const [personFilter, setPersonFilter] = useState<string[]>([]);
@@ -601,6 +607,11 @@ export default function ApprovalCenter({ summaryOnly = false }: { summaryOnly?: 
   // up here (keyed by kind, so each section's state is independent and
   // survives every re-render), and pass it down as props instead.
   const [expandedKinds, setExpandedKinds] = useState<Set<ApprovalKind>>(new Set());
+  // Counts reported by the Re-baseline / Ownership transfer panels (mine only).
+  const [rebaselineCount, setRebaselineCount] = useState(0);
+  const [transferCount, setTransferCount] = useState(0);
+  const onRebaselineCount = useCallback((n: number) => setRebaselineCount(n), []);
+  const onTransferCount = useCallback((n: number) => setTransferCount(n), []);
   const holidaySet = useHolidaySet();
   // phase130: routing, tabs, overrides, delegation.
   const [routing, setRouting] = useState<RoutingData | null>(null);
@@ -1474,11 +1485,13 @@ export default function ApprovalCenter({ summaryOnly = false }: { summaryOnly?: 
 
   // phase130: cards count only the active tab's rows.
   const inTab = (r: Row) => (tab === "mine" ? r.route === "mine" || r.route === "acting" : r.route === "team");
-  const mineCount = allRows.filter((r) => r.route === "mine" || r.route === "acting").length;
+  const mineCount = allRows.filter((r) => r.route === "mine" || r.route === "acting").length + rebaselineCount + transferCount;
   const teamCount = allRows.filter((r) => r.route === "team").length;
   const counts = Object.fromEntries(
     (["extension", "time", "correction", "baseline", "closure", "task_completion"] as ApprovalKind[]).map((k) => [k, allRows.filter((r) => r.kind === k && inTab(r)).length])
   ) as Record<ApprovalKind, number>;
+  counts.rebaseline = tab === "mine" ? rebaselineCount : 0;
+  counts.transfer = tab === "mine" ? transferCount : 0;
   const totalPending = Object.values(counts).reduce((a, b) => a + b, 0);
 
   const visibleRows = useMemo(() => {
@@ -2166,17 +2179,57 @@ export default function ApprovalCenter({ summaryOnly = false }: { summaryOnly?: 
   // the page reads consistently top to bottom regardless of what's
   // currently pending. Sections with 0 matching rows just don't render
   // (KindSection returns null).
-  const KIND_ORDER: ApprovalKind[] = ["extension", "time", "correction", "baseline", "closure", "task_completion"];
+  const KIND_ORDER: ApprovalKind[] = ["extension", "time", "correction", "baseline", "closure", "rebaseline", "transfer", "task_completion"];
+
+  // Re-baseline / Ownership transfer sections: same header as KindSection; the
+  // panel stays mounted (it keeps the count current) and only shows its cards
+  // while the section is open and the type filter allows it.
+  function PanelSection({ kind, count }: { kind: "rebaseline" | "transfer"; count: number }) {
+    const meta = KIND_META[kind];
+    const shown = tab === "mine" && (kindFilter === null || kindFilter === kind);
+    const expanded = expandedKinds.has(kind);
+    const toggle = () =>
+      setExpandedKinds((prev) => {
+        const next = new Set(prev);
+        if (next.has(kind)) next.delete(kind);
+        else next.add(kind);
+        return next;
+      });
+    const panel =
+      kind === "rebaseline" ? (
+        <RebaselineApprovalsPanel meId={me?.id} bare visible={shown && expanded} onCount={onRebaselineCount} />
+      ) : (
+        <OwnerTransfersPanel meId={me?.id} isFullAccess={isFullAccess} bare visible={shown && expanded} onCount={onTransferCount} />
+      );
+    return (
+      <div style={{ marginBottom: shown && count > 0 ? 12 : 0 }}>
+        {shown && count > 0 && (
+          <button
+            onClick={toggle}
+            style={{
+              display: "flex", alignItems: "center", gap: 8, width: "100%", textAlign: "left",
+              padding: "8px 10px", background: "var(--surface)", border: "1px solid var(--border)",
+              borderRadius: "var(--radius-sm)", cursor: "pointer", marginBottom: expanded ? 8 : 0,
+            }}
+          >
+            <ChevronRight size={14} style={{ color: "var(--muted)", flexShrink: 0, transform: expanded ? "rotate(90deg)" : "none", transition: "transform 0.15s" }} />
+            <span className={`status-pill ${meta.tone}`} style={{ fontSize: 10 }}>{meta.pluralLabel}</span>
+            <span style={{ fontSize: 11, color: "var(--muted)" }}>({count})</span>
+          </button>
+        )}
+        {panel}
+      </div>
+    );
+  }
 
   function RequestList({ rows, emptyLabel }: { rows: Row[]; emptyLabel: string }) {
-    if (rows.length === 0) {
-      return <p style={{ fontSize: 12, color: "var(--muted)", padding: "10px 0" }}>{emptyLabel}</p>;
-    }
+    const extra = tab === "mine" ? (kindFilter === null ? rebaselineCount + transferCount : kindFilter === "rebaseline" ? rebaselineCount : kindFilter === "transfer" ? transferCount : 0) : 0;
     return (
       <div>
+        {rows.length === 0 && extra === 0 && <p style={{ fontSize: 12, color: "var(--muted)", padding: "10px 0" }}>{emptyLabel}</p>}
         {KIND_ORDER.map((kind) => (
           <Fragment key={kind}>
-            {KindSection({
+            {kind === "rebaseline" || kind === "transfer" ? PanelSection({ kind, count: kind === "rebaseline" ? rebaselineCount : transferCount }) : KindSection({
               kind,
               rows: rows.filter((r) => r.kind === kind),
               expanded: expandedKinds.has(kind),
@@ -2197,9 +2250,10 @@ export default function ApprovalCenter({ summaryOnly = false }: { summaryOnly?: 
   if (summaryOnly) {
     if (loading) return null;
     const mineRows = allRows.filter((r) => r.route === "mine" || r.route === "acting");
-    const kinds = (["extension", "time", "correction", "baseline", "closure", "task_completion"] as ApprovalKind[])
-      .map((k) => ({ k, n: mineRows.filter((r) => r.kind === k).length }))
+    const kinds = (["extension", "time", "correction", "baseline", "closure", "rebaseline", "transfer", "task_completion"] as ApprovalKind[])
+      .map((k) => ({ k, n: k === "rebaseline" ? rebaselineCount : k === "transfer" ? transferCount : mineRows.filter((r) => r.kind === k).length }))
       .filter((x) => x.n > 0);
+    const totalMine = mineRows.length + rebaselineCount + transferCount;
     const oldest = mineRows.reduce<string | null>((o, r) => (!o || r.requestedAt < o ? r.requestedAt : o), null);
     const oldestDays = oldest ? Math.floor((Date.now() - new Date(oldest).getTime()) / 86400000) : 0;
     const cardStyle: CSSProperties = {
@@ -2215,11 +2269,11 @@ export default function ApprovalCenter({ summaryOnly = false }: { summaryOnly?: 
     };
     return (
       <div className="dash-card" style={{ padding: "14px 20px" }}>
-        <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginBottom: mineRows.length ? 10 : 0, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginBottom: totalMine ? 10 : 0, flexWrap: "wrap" }}>
           <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--navy)" }}>Awaiting My Approval</span>
           <span style={{ fontSize: 11, color: "var(--muted)" }}>
-            {mineRows.length
-              ? `${mineRows.length} request${mineRows.length === 1 ? "" : "s"} · oldest ${oldestDays === 0 ? "today" : `${oldestDays} day${oldestDays === 1 ? "" : "s"} ago`}`
+            {totalMine
+              ? `${totalMine} request${totalMine === 1 ? "" : "s"} · oldest ${oldestDays === 0 ? "today" : `${oldestDays} day${oldestDays === 1 ? "" : "s"} ago`}`
               : "You're all caught up — nothing waiting for you."}
           </span>
           <Link to="/approval-center" style={{ marginLeft: "auto", fontSize: 11.5, fontWeight: 600, color: "var(--accent)", textDecoration: "none" }}>
@@ -2245,8 +2299,9 @@ export default function ApprovalCenter({ summaryOnly = false }: { summaryOnly?: 
             })}
           </div>
         )}
-        <RebaselineApprovalsPanel meId={me?.id} compact />
-        <OwnerTransfersPanel meId={me?.id} isFullAccess={me?.access_level === "full"} compact />
+        {/* Not shown here: they only report their counts for the cards above. */}
+        <RebaselineApprovalsPanel meId={me?.id} bare visible={false} onCount={onRebaselineCount} />
+        <OwnerTransfersPanel meId={me?.id} isFullAccess={me?.access_level === "full"} bare visible={false} onCount={onTransferCount} />
       </div>
     );
   }
@@ -2285,8 +2340,6 @@ export default function ApprovalCenter({ summaryOnly = false }: { summaryOnly?: 
         );
       })()}
 
-      {tab !== "requests" && tab !== "auto" && <RebaselineApprovalsPanel meId={me?.id} />}
-      {tab !== "auto" && <OwnerTransfersPanel meId={me?.id} isFullAccess={me?.access_level === "full"} />}
 
       <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 14, borderBottom: "1px solid var(--border)" }}>
         {([
@@ -2336,6 +2389,8 @@ export default function ApprovalCenter({ summaryOnly = false }: { summaryOnly?: 
         {SummaryCard({ kind: "correction" })}
         {SummaryCard({ kind: "baseline" })}
         {SummaryCard({ kind: "closure" })}
+        {SummaryCard({ kind: "rebaseline" })}
+        {SummaryCard({ kind: "transfer" })}
         {SummaryCard({ kind: "task_completion" })}
       </div>
 
