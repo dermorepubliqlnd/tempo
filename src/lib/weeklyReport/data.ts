@@ -302,7 +302,7 @@ export async function loadWeeklyReport(monday: string): Promise<WeeklyReportData
   let grew = 0, tasksAdded = 0, hoursAdded = 0, extCount = 0, noteCount = 0;
   if (ovIds.length) {
     const [bl, ext, revs, notes] = await Promise.all([
-      supabase.from("project_baselines").select("project_id,captured_at,task_count,total_est_hours").in("project_id", ovIds),
+      supabase.from("project_baselines").select("project_id,captured_at,task_count,total_est_hours").eq("is_active", true).in("project_id", ovIds),
       supabase.from("extension_requests").select("project_id,task_id,reason_category,reason_notes,status,created_at").in("project_id", ovIds).order("created_at", { ascending: false }),
       supabase.from("project_revisions").select("id,project_id").in("project_id", ovIds),
       supabase.from("project_notes").select("project_id,body,created_at").in("project_id", ovIds).order("created_at", { ascending: false }),
@@ -709,7 +709,7 @@ export async function loadWeeklyReport(monday: string): Promise<WeeklyReportData
   if (attnRows.length) {
     const ids = attnRows.map((r) => r.id as string);
     const [bl2, ext2, notes2] = await Promise.all([
-      supabase.from("project_baselines").select("project_id,captured_at,task_count").in("project_id", ids),
+      supabase.from("project_baselines").select("project_id,captured_at,task_count").eq("is_active", true).in("project_id", ids),
       supabase.from("extension_requests").select("project_id,reason_category,reason_notes,status,created_at").in("project_id", ids).order("created_at", { ascending: false }),
       supabase.from("project_notes").select("project_id,body,created_at").in("project_id", ids).order("created_at", { ascending: false }),
     ]);

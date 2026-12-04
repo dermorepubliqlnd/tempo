@@ -1,4 +1,6 @@
 import { projectStageOf } from "../lib/projectStage";
+import RebaselineModal from "../components/RebaselineModal";
+import { REBASELINE_ENABLED, REBASELINE_SELECT, rebaselineReasonLabel, rebaselineErrorText, type RebaselineRequestRow } from "../lib/rebaseline";
 import { useAssigneePicker } from "../components/AssigneePicker";
 import Modal from "../components/Modal";
 import { useProjectStartDatePrompt } from "../components/ProjectStartDatePrompt";
@@ -67,6 +69,9 @@ interface ProjectRow {
   is_ongoing_container?: boolean | null;
   start_date: string | null;
   end_date: string | null;
+  // phase240 (re-baseline): current baseline end + the initial commitment (V1).
+  original_due_date?: string | null;
+  committed_end_date?: string | null;
   timelines_locked: boolean;
   phase: string | null;
   status: string | null;
@@ -1111,6 +1116,8 @@ export default function WbsPlanning() {
   const [activeRevision, setActiveRevision] = useState<RevisionRow | null>(null);
   const [pendingClosure, setPendingClosure] = useState<ClosureRequestRow | null>(null);
   const [closureFormOpen, setClosureFormOpen] = useState(false);
+  // 2026-12-04 (Sandra): one "Request" button with Re-baseline / Close Project.
+  const [requestMenuOpen, setRequestMenuOpen] = useState(false);
   // 2026-09-07 (Sandra: Sign Off Date) -- project_closeouts.closed_at,
   // fetched in loadAll above. null until wbs_status is actually 'closed'.
   const [closeoutClosedAt, setCloseoutClosedAt] = useState<string | null>(null);
@@ -1170,6 +1177,9 @@ export default function WbsPlanning() {
   // which baseline version Compare-with-Baseline/variance are measuring
   // against, e.g. after a re-baseline event.
   const [activeBaseline, setActiveBaseline] = useState<ActiveBaselineRow | null>(null);
+  // phase240 (Sandra 2026-12-04): Re-baseline (V2, V3 ...) -- latest request.
+  const [rebaselineReq, setRebaselineReq] = useState<RebaselineRequestRow | null>(null);
+  const [rebaselineOpen, setRebaselineOpen] = useState(false);
   const [workflowBusy, setWorkflowBusy] = useState(false);
   // Actions menu (2026-08-27, Sandra: "is it possible to remove the
   // request for baseline approval at the top? can we just add an
@@ -1329,7 +1339,7 @@ export default function WbsPlanning() {
     // state still updates underneath, but the page never unmounts.
     if (!silent) setLoading(true);
     const [{ data: proj }, { data: tks }, { data: ppl }, avail, hols, allTks, { data: allProjs }, { data: wts }, { data: ots }, { data: wtots }, { data: cats }, { data: srcs }, { data: planningTypes }, { data: ptypes }] = await Promise.all([
-      supabase.from("projects").select("id,name,created_at,owner_id,is_unsaved,start_date,end_date,timelines_locked,phase,status,stage,scoping_effort_mode,wbs_status,category,source_id,planning_type_id,project_type_id,priority,effort_level,description,project_number,actual_close_date,lessons_learned_worked,lessons_learned_not_worked,reopened_at,reopened_by,paused_at,resumed_at,pause_reason,pause_expected_resume,schedule_review_required,is_operational,is_ongoing_container").eq("id", projectId).single(),
+      supabase.from("projects").select("id,name,created_at,owner_id,is_unsaved,start_date,end_date,original_due_date,committed_end_date,timelines_locked,phase,status,stage,scoping_effort_mode,wbs_status,category,source_id,planning_type_id,project_type_id,priority,effort_level,description,project_number,actual_close_date,lessons_learned_worked,lessons_learned_not_worked,reopened_at,reopened_by,paused_at,resumed_at,pause_reason,pause_expected_resume,schedule_review_required,is_operational,is_ongoing_container").eq("id", projectId).single(),
       supabase
         .from("tasks")
         .select(
@@ -1455,6 +1465,18 @@ export default function WbsPlanning() {
     setActiveRevision((revRow as RevisionRow) ?? null);
     setPendingClosure((closureRow as ClosureRequestRow) ?? null);
     setActiveBaseline((baselineRow as ActiveBaselineRow) ?? null);
+    if (REBASELINE_ENABLED) {
+      // phase240: the latest re-baseline request (pending, or the last decision).
+      const { data: rbRow } = await supabase
+        .from("project_rebaseline_requests")
+        .select(REBASELINE_SELECT)
+        .eq("project_id", projectId)
+        .neq("status", "withdrawn")
+        .order("requested_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      setRebaselineReq((rbRow as RebaselineRequestRow) ?? null);
+    }
     setPendingBaselineRequest((baselineReqRow as BaselineRequestRow) ?? null);
     setDeclinedBaselineRequest((declinedReqRow as DeclinedBaselineRequestRow) ?? null);
     setCloseoutClosedAt((closeoutRow as { closed_at: string } | null)?.closed_at ?? null);
@@ -6483,6 +6505,28 @@ export default function WbsPlanning() {
         }
       `}</style>
       {dialog}
+      {rebaselineOpen && project && me && (
+        <RebaselineModal
+          projectId={project.id}
+          projectLabel={`P-${String(project.project_number).padStart(4, "0")} ${project.name}`}
+          baselineVersion={activeBaseline?.version_number ?? 1}
+          currentBaselineEnd={project.original_due_date ?? project.end_date}
+          initialCommitmentEnd={project.committed_end_date ?? project.original_due_date ?? project.end_date}
+          tasks={tasks}
+          dependencies={dependencies}
+          people={people}
+          meId={me.id}
+          onClose={() => setRebaselineOpen(false)}
+          onSubmitted={async () => {
+            setRebaselineOpen(false);
+            await loadAll(true);
+            await alert({
+              title: "Re-baseline request sent",
+              message: "Your approver will see it in the Approval Center. The plan stays on the current baseline until it's approved.",
+            });
+          }}
+        />
+      )}
       {checklistDialog}
       {assigneePicker.element}
       {outputPickDlg && (() => {
@@ -7365,6 +7409,19 @@ export default function WbsPlanning() {
             const canRequestStart = canManageWbs && isDraft && !pendingBaselineRequest && !project.is_unsaved;
             const canRequestClosure = canManageWbs && isActivePlan && !pendingClosure;
             const canReopenProject = isFullAccess && project.wbs_status === "closed";
+            // phase240: owner, or the owner's supervisor (owner on leave), on a
+            // started normal project. The database enforces the same rule.
+            const ownerReportsTo = people.find((p) => p.id === project.owner_id)?.reports_to ?? null;
+            const pendingRebaseline = rebaselineReq?.status === "pending" ? rebaselineReq : null;
+            const canRequestRebaseline =
+              REBASELINE_ENABLED && isActivePlan && !project.is_operational && !!me &&
+              (me.id === project.owner_id || (!!ownerReportsTo && ownerReportsTo === me.id)) &&
+              !pendingRebaseline && !pendingClosure;
+            const declinedRebaseline =
+              rebaselineReq?.status === "rejected" &&
+              (!activeBaseline || (rebaselineReq.decided_at ?? "") > activeBaseline.captured_at)
+                ? rebaselineReq
+                : null;
             const saveLabel = isDraft ? (project.is_unsaved ? "Save & Continue" : "Save Draft") : "Save Changes";
 
             return (
@@ -7412,18 +7469,60 @@ export default function WbsPlanning() {
                     </span>
                   )}
 
-                  {canRequestClosure && (
-                    <button
-                      className="btn-primary"
-                      disabled={workflowBusy || saving || hasUnsavedChanges}
-                      title={hasUnsavedChanges ? "Save your latest changes before requesting project closure." : "Prepare and submit a Project Closure request."}
-                      onClick={() => {
-                        setClosureFormOpen(true);
-                        window.setTimeout(() => document.getElementById("project-closure-section")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
-                      }}
-                    >
-                      Request Project Closure
-                    </button>
+                  {(canRequestClosure || canRequestRebaseline) && (
+                    <div style={{ position: "relative" }}>
+                      <button
+                        className="btn-primary"
+                        disabled={workflowBusy || saving || hasUnsavedChanges}
+                        title={hasUnsavedChanges ? "Save your latest changes before sending a request." : "Send a request for approval: re-baseline the plan or close the project."}
+                        onClick={() => setRequestMenuOpen((o) => !o)}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                      >
+                        Request <ChevronDown size={14} />
+                      </button>
+                      {requestMenuOpen && (
+                        <>
+                          <div onClick={() => setRequestMenuOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 40 }} />
+                          <div
+                            role="menu"
+                            style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", zIndex: 41, width: 280, background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 10, boxShadow: "0 8px 24px rgba(15,41,66,0.12)", padding: 6 }}
+                          >
+                            {([
+                              canRequestRebaseline && {
+                                key: "rebaseline",
+                                label: "Re-baseline",
+                                hint: `Re-plan the remaining work as Baseline V${(activeBaseline?.version_number ?? 1) + 1}`,
+                                run: () => setRebaselineOpen(true),
+                              },
+                              canRequestClosure && {
+                                key: "close",
+                                label: "Close Project",
+                                hint: "Prepare and submit a Project Closure request",
+                                run: () => {
+                                  setClosureFormOpen(true);
+                                  window.setTimeout(() => document.getElementById("project-closure-section")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
+                                },
+                              },
+                            ].filter(Boolean) as { key: string; label: string; hint: string; run: () => void }[]).map((it) => (
+                              <button
+                                key={it.key}
+                                role="menuitem"
+                                onClick={() => {
+                                  setRequestMenuOpen(false);
+                                  it.run();
+                                }}
+                                style={{ display: "block", width: "100%", textAlign: "left", background: "none", border: "none", borderRadius: 6, padding: "8px 10px", cursor: "pointer" }}
+                                onMouseEnter={(e) => (e.currentTarget.style.background = "var(--hover-bg)")}
+                                onMouseLeave={(e) => (e.currentTarget.style.background = "none")}
+                              >
+                                <span style={{ display: "block", fontSize: 12.5, fontWeight: 600, color: "var(--navy)" }}>{it.label}</span>
+                                <span style={{ display: "block", fontSize: 11, color: "var(--muted)", marginTop: 2 }}>{it.hint}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </div>
                   )}
 
                   {isActivePlan && !!pendingClosure && (
@@ -7450,7 +7549,53 @@ export default function WbsPlanning() {
                       Reopen Project
                     </button>
                   )}
+
+                  {pendingRebaseline && (
+                    <span
+                      title={`Sent ${formatDate(pendingRebaseline.requested_at.slice(0, 10))} · ${rebaselineReasonLabel(pendingRebaseline.reason_category)}: ${pendingRebaseline.justification}`}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 8,
+                        minHeight: 32,
+                        padding: "0 10px",
+                        borderRadius: 6,
+                        background: "var(--warning-bg, #fff7ed)",
+                        color: "var(--warning-text, #b45309)",
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        border: "1px solid var(--warning-border, #fed7aa)",
+                      }}
+                    >
+                      Re-baseline V{pendingRebaseline.to_version} requested · Awaiting {people.find((p) => p.id === pendingRebaseline.routed_to)?.name ?? "approval"}
+                      {me?.id === pendingRebaseline.requested_by && (
+                        <button
+                          onClick={async () => {
+                            const ok = await confirm({
+                              title: "Withdraw the re-baseline request?",
+                              message: "The plan stays on the current baseline. You can send a new request later.",
+                              confirmLabel: "Withdraw request",
+                            });
+                            if (!ok) return;
+                            const { error } = await supabase.rpc("withdraw_rebaseline_request", { p_request_id: pendingRebaseline.id });
+                            if (error) await alert({ title: "Couldn't withdraw the request", message: rebaselineErrorText(error) });
+                            loadAll(true);
+                          }}
+                          style={{ background: "none", border: "none", padding: 0, color: "var(--accent)", fontSize: 11.5, fontWeight: 600, cursor: "pointer" }}
+                        >
+                          Withdraw
+                        </button>
+                      )}
+                    </span>
+                  )}
                 </div>
+
+                {declinedRebaseline && (
+                  <span style={{ fontSize: 10.5, color: "var(--danger-text)" }}>
+                    Re-baseline V{declinedRebaseline.to_version} declined by {people.find((p) => p.id === declinedRebaseline.decided_by)?.name ?? "the approver"}
+                    {declinedRebaseline.decision_notes ? `: ${declinedRebaseline.decision_notes}` : "."}
+                  </span>
+                )}
 
                 {project.is_unsaved ? null : hasUnsavedChanges && project.wbs_status !== "closed" ? (
                   <span style={{ fontSize: 10.5, color: "var(--warning-text, #b45309)" }}>
@@ -9771,7 +9916,9 @@ export default function WbsPlanning() {
           {isOperationalStarted && (isSessionProject ? "Ongoing Training Delivery project -- trainers add their own sessions here with Add Session. No baseline variance is tracked; close it at the end of the quarter." : "Ongoing container -- add tasks as requests come in. Tasks keep due dates, Overdue and extension requests; no baseline variance is tracked at project level. Close it at the end of the period.")}
           {!isOperationalStarted && project.wbs_status === "baseline_locked" && "This is the official commitment. You can keep editing -- close the project once work is complete."}
           {!isOperationalStarted && project.wbs_status === "changed_after_baseline" &&
-            "This plan differs from the original baseline. Baselines are locked once by design -- variance tracking measures against the original. Close the project once work is complete."}
+            (REBASELINE_ENABLED
+              ? `This plan differs from Baseline V${activeBaseline?.version_number ?? 1}, and variance is measured against it. If scope, priority or resourcing changed for good, the owner can request a re-baseline. Close the project once work is complete.`
+              : "This plan differs from the original baseline. Baselines are locked once by design -- variance tracking measures against the original. Close the project once work is complete.")}
           {project.wbs_status === "revision_in_progress" && "This project has a legacy revision in progress -- view the audit trail for its history."}
           {project.wbs_status === "closed" && "Final Scope is locked. View the audit trail for a full history of every change."}
         </span>
