@@ -4,9 +4,9 @@
 // rule; the screens mirror them so people see blockers before they click.
 import { IS_PREVIEW, supabase } from "./supabaseClient";
 
-// Preview only until release (phase240 gates the database the same way).
-// AT RELEASE: set this to true together with phase240b_rebaseline_AT_RELEASE.sql.
-export const REBASELINE_ENABLED = IS_PREVIEW;
+// RELEASED 2026-12-04 (Sandra: "apply to live"), with phase240b on the database.
+// Was IS_PREVIEW while on preview; kept as a switch in case it must be hidden again.
+export const REBASELINE_ENABLED = true || IS_PREVIEW;
 
 export const REBASELINE_REASONS: { value: string; label: string }[] = [
   { value: "scope_change", label: "Scope change" },
