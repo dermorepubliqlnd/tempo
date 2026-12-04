@@ -53,6 +53,10 @@ interface KbEntry {
   article_number?: number | null;
   // 2026-10-08 (Sandra): drafts (is_active = false) show in the staging site for Full Access.
   is_active?: boolean;
+  // phase244 (Sandra 2026-12-04): retired articles (merged into another one)
+  // show as RETIRED, not DRAFT, with where the content lives now.
+  retired_at?: string | null;
+  retired_note?: string | null;
 }
 
 // 2026-10-04 (Sandra): permanent KB article IDs, shown as KB-0001.
@@ -393,7 +397,9 @@ function ArticleRow({ entry, category, to, showCategory = true, html }: { entry:
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: 13, fontWeight: 700, color: "var(--navy)" }}>
           {kbId(entry) && <span style={{ fontSize: 11, fontWeight: 600, color: "var(--muted)", marginRight: 6, fontVariantNumeric: "tabular-nums" }}>{kbId(entry)}</span>}
-          {entry.is_active === false && <span className="status-pill gold" style={{ fontSize: 9.5, marginRight: 6 }}>DRAFT</span>}
+          {entry.is_active === false && (entry.retired_at
+            ? <span className="status-pill neutral" style={{ fontSize: 9.5, marginRight: 6 }} title={entry.retired_note ?? undefined}>RETIRED</span>
+            : <span className="status-pill gold" style={{ fontSize: 9.5, marginRight: 6 }}>DRAFT</span>)}
           {entry.title}
         </div>
         {html !== undefined ? (
@@ -516,8 +522,8 @@ export default function KnowledgeBase() {
     const [{ data: catData }, { data: entryData }, { data: peopleData }] = await Promise.all([
       supabase.from("kb_categories").select("id,name,sort_order,description,icon,color").eq("is_active", true).order("sort_order"),
       (showDrafts
-        ? supabase.from("kb_entries").select("id,category_id,title,content,sort_order,updated_at,updated_by,is_pinned,article_number,is_active").order("sort_order")
-        : supabase.from("kb_entries").select("id,category_id,title,content,sort_order,updated_at,updated_by,is_pinned,article_number,is_active").eq("is_active", true).order("sort_order")),
+        ? supabase.from("kb_entries").select("id,category_id,title,content,sort_order,updated_at,updated_by,is_pinned,article_number,is_active,retired_at,retired_note").order("sort_order")
+        : supabase.from("kb_entries").select("id,category_id,title,content,sort_order,updated_at,updated_by,is_pinned,article_number,is_active,retired_at,retired_note").eq("is_active", true).order("sort_order")),
       supabase.from("people").select("id,name"),
     ]);
     setCategories((catData as KbCategory[]) ?? []);
@@ -785,11 +791,19 @@ export default function KnowledgeBase() {
                 </div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 14, fontSize: 11, color: "var(--muted)", margin: "12px 0 18px", paddingBottom: 14, borderBottom: "1px solid var(--border)" }}>
                   {kbId(entry) && <span style={{ fontWeight: 600 }}>{kbId(entry)}</span>}
-                  {entry.is_active === false && <span className="status-pill gold" style={{ fontSize: 9.5 }}>DRAFT</span>}
+                  {entry.is_active === false && (entry.retired_at
+                    ? <span className="status-pill neutral" style={{ fontSize: 9.5 }}>RETIRED</span>
+                    : <span className="status-pill gold" style={{ fontSize: 9.5 }}>DRAFT</span>)}
                   <span>Last updated {fmtDate(entry.updated_at)}</span>
                   <span>Updated by {personName(entry.updated_by)}</span>
                   <span>{readMinutes(entry)} min read</span>
                 </div>
+                {entry.is_active === false && entry.retired_at && (
+                  <div style={{ margin: "-6px 0 16px", padding: "10px 12px", borderRadius: 8, background: "var(--hover-bg)", border: "1px solid var(--border)", fontSize: 12, color: "var(--text-secondary)" }}>
+                    <strong style={{ color: "var(--navy)" }}>Retired {fmtDate(entry.retired_at)}.</strong> Kept for history only; people don't see it in the Knowledge Base.
+                    {entry.retired_note ? ` ${entry.retired_note}` : ""}
+                  </div>
+                )}
                 {entry.content.trim() ? (
                   <div
                     className="kb-content"
