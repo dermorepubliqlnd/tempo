@@ -1,4 +1,6 @@
 import { projectStageOf } from "../lib/projectStage";
+import OwnerTransferModal from "../components/OwnerTransferModal";
+import { OWNER_TRANSFER_ENABLED, OWNER_TRANSFER_SELECT, OPEN_TRANSFER_STATUSES, ownerTransferErrorText, type OwnerTransferRow } from "../lib/ownerTransfer";
 import RebaselineModal from "../components/RebaselineModal";
 import { REBASELINE_ENABLED, REBASELINE_SELECT, rebaselineReasonLabel, rebaselineErrorText, type RebaselineRequestRow } from "../lib/rebaseline";
 import { useAssigneePicker } from "../components/AssigneePicker";
@@ -1180,6 +1182,9 @@ export default function WbsPlanning() {
   // phase240 (Sandra 2026-12-04): Re-baseline (V2, V3 ...) -- latest request.
   const [rebaselineReq, setRebaselineReq] = useState<RebaselineRequestRow | null>(null);
   const [rebaselineOpen, setRebaselineOpen] = useState(false);
+  // phase242 (Sandra 2026-12-04): ownership transfer -- the open transfer, if any.
+  const [ownerTransfer, setOwnerTransfer] = useState<OwnerTransferRow | null>(null);
+  const [ownerTransferOpen, setOwnerTransferOpen] = useState(false);
   const [workflowBusy, setWorkflowBusy] = useState(false);
   // Actions menu (2026-08-27, Sandra: "is it possible to remove the
   // request for baseline approval at the top? can we just add an
@@ -1476,6 +1481,15 @@ export default function WbsPlanning() {
         .limit(1)
         .maybeSingle();
       setRebaselineReq((rbRow as RebaselineRequestRow) ?? null);
+    }
+    if (OWNER_TRANSFER_ENABLED) {
+      const { data: otRow } = await supabase
+        .from("project_owner_transfers")
+        .select(OWNER_TRANSFER_SELECT)
+        .eq("project_id", projectId)
+        .in("status", OPEN_TRANSFER_STATUSES)
+        .maybeSingle();
+      setOwnerTransfer((otRow as OwnerTransferRow) ?? null);
     }
     setPendingBaselineRequest((baselineReqRow as BaselineRequestRow) ?? null);
     setDeclinedBaselineRequest((declinedReqRow as DeclinedBaselineRequestRow) ?? null);
@@ -5365,6 +5379,11 @@ export default function WbsPlanning() {
   // per-task Done-lock above. Locked regardless of canEditWbs/revision
   // status.
   const anyTaskDone = tasks.some((t) => t.status === "Done");
+  // 2026-12-04 (Sandra): once a project has started, Project Information only
+  // allows Name, Priority, Category, Source, Project Type, Planning Type,
+  // Complexity and Description without approval. Owner moves via Request ›
+  // Transfer Ownership; dates via extensions / re-baseline.
+  const projectStarted = project.wbs_status !== "draft";
 
   // Design spec item 7 (Sandra, 2026-07-29): group the latest applied
   // revision's changes by task_id for the task list's Changes/Notes
@@ -6505,6 +6524,27 @@ export default function WbsPlanning() {
         }
       `}</style>
       {dialog}
+      {ownerTransferOpen && project && me && (
+        <OwnerTransferModal
+          projectId={project.id}
+          projectLabel={`P-${String(project.project_number).padStart(4, "0")} ${project.name}`}
+          currentOwnerId={project.owner_id}
+          meId={me.id}
+          people={people}
+          onClose={() => setOwnerTransferOpen(false)}
+          onSubmitted={async (status) => {
+            setOwnerTransferOpen(false);
+            await loadAll(true);
+            await alert({
+              title: "Transfer request sent",
+              message:
+                status === "pending_approval"
+                  ? "It goes to your supervisor for approval, then the new owner accepts it. You stay the owner until the handover date."
+                  : "The new owner will see it in the Approval Center. Ownership moves on the handover date once they accept.",
+            });
+          }}
+        />
+      )}
       {rebaselineOpen && project && me && (
         <RebaselineModal
           projectId={project.id}
@@ -7417,6 +7457,20 @@ export default function WbsPlanning() {
               REBASELINE_ENABLED && isActivePlan && !project.is_operational && !!me &&
               (me.id === project.owner_id || (!!ownerReportsTo && ownerReportsTo === me.id)) &&
               !pendingRebaseline && !pendingClosure;
+            // phase242: owner, anyone above the owner, or Full Access; not on
+            // closed projects or while another project request is pending.
+            const isAboveOwner = (() => {
+              let cur = people.find((p) => p.id === project.owner_id)?.reports_to ?? null;
+              for (let i = 0; cur && i < 20; i++) {
+                if (cur === me?.id) return true;
+                cur = people.find((p) => p.id === cur)?.reports_to ?? null;
+              }
+              return false;
+            })();
+            const canTransferOwnership =
+              OWNER_TRANSFER_ENABLED && !!me && project.wbs_status !== "closed" && !project.is_unsaved &&
+              (me.id === project.owner_id || isFullAccess || isAboveOwner) &&
+              !ownerTransfer && !pendingRebaseline && !pendingClosure && !pendingBaselineRequest;
             const declinedRebaseline =
               rebaselineReq?.status === "rejected" &&
               (!activeBaseline || (rebaselineReq.decided_at ?? "") > activeBaseline.captured_at)
@@ -7469,7 +7523,7 @@ export default function WbsPlanning() {
                     </span>
                   )}
 
-                  {(canRequestClosure || canRequestRebaseline) && (
+                  {(canRequestClosure || canRequestRebaseline || canTransferOwnership) && (
                     <div style={{ position: "relative" }}>
                       <button
                         className="btn-primary"
@@ -7493,6 +7547,12 @@ export default function WbsPlanning() {
                                 label: "Re-baseline",
                                 hint: `Re-plan the remaining work as Baseline V${(activeBaseline?.version_number ?? 1) + 1}`,
                                 run: () => setRebaselineOpen(true),
+                              },
+                              canTransferOwnership && {
+                                key: "transfer",
+                                label: "Transfer Ownership",
+                                hint: "Hand the project to a new owner from a date you choose",
+                                run: () => setOwnerTransferOpen(true),
                               },
                               canRequestClosure && {
                                 key: "close",
@@ -7548,6 +7608,46 @@ export default function WbsPlanning() {
                     <button className="btn-secondary" disabled={workflowBusy} onClick={handleReopenProject}>
                       Reopen Project
                     </button>
+                  )}
+
+                  {ownerTransfer && (
+                    <span
+                      title={ownerTransfer.handover_note}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 8,
+                        minHeight: 32,
+                        padding: "0 10px",
+                        borderRadius: 6,
+                        background: "var(--warning-bg, #fff7ed)",
+                        color: "var(--warning-text, #b45309)",
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        border: "1px solid var(--warning-border, #fed7aa)",
+                      }}
+                    >
+                      Owner → {people.find((p) => p.id === ownerTransfer.to_owner)?.name ?? "new owner"} on {formatDate(ownerTransfer.handover_date)} ·{" "}
+                      {ownerTransfer.status === "pending_approval"
+                        ? `Awaiting ${people.find((p) => p.id === ownerTransfer.routed_to)?.name ?? "approval"}`
+                        : ownerTransfer.status === "pending_acceptance"
+                          ? "Awaiting acceptance"
+                          : "Accepted"}
+                      {(me?.id === ownerTransfer.requested_by || me?.id === ownerTransfer.from_owner || isFullAccess) && (
+                        <button
+                          onClick={async () => {
+                            const ok = await confirm({ title: "Withdraw this transfer?", message: "The project keeps its current owner.", confirmLabel: "Withdraw" });
+                            if (!ok) return;
+                            const { error } = await supabase.rpc("withdraw_owner_transfer", { p_transfer_id: ownerTransfer.id });
+                            if (error) await alert({ title: "Couldn't withdraw it", message: ownerTransferErrorText(error) });
+                            loadAll(true);
+                          }}
+                          style={{ background: "none", border: "none", padding: 0, color: "var(--accent)", fontSize: 11.5, fontWeight: 600, cursor: "pointer" }}
+                        >
+                          Withdraw
+                        </button>
+                      )}
+                    </span>
                   )}
 
                   {pendingRebaseline && (
@@ -7768,11 +7868,15 @@ export default function WbsPlanning() {
 
               <label style={{ display: "grid", gap: 5 }}>
                 <span style={{ fontSize: 10.5, fontWeight: 700, color: "#304963" }}>Owner <span style={{ color: "#d92d20" }}>*</span></span>
-                <div className="wbs-field-box" style={{ ...infoFieldBoxStyle(!!owner, undefined, !canEditWbs), width: "100%" }}>
+                <div
+                  className="wbs-field-box"
+                  title={projectStarted ? "The project has started. Change the owner with Request › Transfer Ownership." : undefined}
+                  style={{ ...infoFieldBoxStyle(!!owner, undefined, !canEditWbs || projectStarted), width: "100%" }}
+                >
 <div style={{ display: "flex", alignItems: "center", width: "100%", minWidth: 0 }}>
                                       <InlineSelect
                                         value={owner?.name ?? ""}
-                                        editable={canEditWbs}
+                                        editable={canEditWbs && !projectStarted}
                                         alwaysSelect
                                         searchable
                                         allowEmpty
@@ -7790,9 +7894,13 @@ export default function WbsPlanning() {
               <label style={{ display: "grid", gap: 5 }}>
                 <span style={{ fontSize: 10.5, fontWeight: 700, color: "#304963" }}>Start Date <span style={{ color: "#d92d20" }}>*</span></span>
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <div className="wbs-field-box" style={{ ...infoFieldBoxStyle(!!project.start_date, undefined, !canEditWbs || anyTaskDone), width: "100%" }}>
+                  <div
+                    className="wbs-field-box"
+                    title={projectStarted ? "The project has started. Its dates move only through an extension or a re-baseline." : undefined}
+                    style={{ ...infoFieldBoxStyle(!!project.start_date, undefined, !canEditWbs || anyTaskDone || projectStarted), width: "100%" }}
+                  >
 <div style={{ display: "flex", alignItems: "center", width: "100%" }}>
-                    <InlineDate value={project.start_date} editable={canEditWbs && !anyTaskDone} onCommit={(v) => saveProjectField({ start_date: v })} />
+                    <InlineDate value={project.start_date} editable={canEditWbs && !anyTaskDone && !projectStarted} onCommit={(v) => saveProjectField({ start_date: v })} />
                       <Calendar size={14} style={{ color: "var(--muted)", marginLeft: "auto", marginRight: 4, pointerEvents: "none" }} />
                     </div>
                   </div>
@@ -7904,12 +8012,12 @@ export default function WbsPlanning() {
               {!typeIsOperational && (
                 <label
                   title="For an open bucket of small requests (e.g. quick content revisions) rather than a project with an end deliverable. Project Health shows Ongoing and no baseline variance is tracked; tasks keep due dates, Overdue and extension requests."
-                  style={{ display: "flex", alignItems: "center", gap: 8, alignSelf: "end", padding: "8px 2px", fontSize: 11.5, color: "#304963", cursor: canManageWbs && canEditWbs ? "pointer" : "default" }}
+                  style={{ display: "flex", alignItems: "center", gap: 8, alignSelf: "end", padding: "8px 2px", fontSize: 11.5, color: "#304963", cursor: canManageWbs && canEditWbs && !projectStarted ? "pointer" : "default" }}
                 >
                   <input
                     type="checkbox"
                     checked={!!project.is_ongoing_container}
-                    disabled={!canManageWbs || !canEditWbs}
+                    disabled={!canManageWbs || !canEditWbs || projectStarted}
                     onChange={(e) => saveProjectField({ is_ongoing_container: e.target.checked, is_operational: e.target.checked })}
                   />
                   <span>

@@ -1,4 +1,5 @@
 import MultiSelectFilter from "../components/MultiSelectFilter";
+import OwnerTransfersPanel from "../components/OwnerTransfersPanel";
 import RebaselineApprovalsPanel from "../components/RebaselineApprovalsPanel";
 import DateInput from "../components/DateInput";
 import ValidateCompletionModal from "../components/ValidateCompletionModal";
@@ -2245,6 +2246,7 @@ export default function ApprovalCenter({ summaryOnly = false }: { summaryOnly?: 
           </div>
         )}
         <RebaselineApprovalsPanel meId={me?.id} compact />
+        <OwnerTransfersPanel meId={me?.id} isFullAccess={me?.access_level === "full"} compact />
       </div>
     );
   }
@@ -2284,6 +2286,7 @@ export default function ApprovalCenter({ summaryOnly = false }: { summaryOnly?: 
       })()}
 
       {tab !== "requests" && tab !== "auto" && <RebaselineApprovalsPanel meId={me?.id} />}
+      {tab !== "auto" && <OwnerTransfersPanel meId={me?.id} isFullAccess={me?.access_level === "full"} />}
 
       <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 14, borderBottom: "1px solid var(--border)" }}>
         {([
