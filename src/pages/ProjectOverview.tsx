@@ -1,4 +1,6 @@
 import { projectStageOf, PROJECT_STAGE_TONES, PROJECT_STAGE_HINTS } from "../lib/projectStage";
+import OwnershipCard from "../components/OwnershipCard";
+import { OWNER_TRANSFER_ENABLED } from "../lib/ownerTransfer";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
@@ -481,6 +483,10 @@ export default function ProjectOverview() {
             </div>
           ))}
         </section>
+
+        {OWNER_TRANSFER_ENABLED && projectId && (
+          <OwnershipCard projectId={projectId} meId={me?.id} isFullAccess={me?.access_level === "full"} onChanged={() => window.location.reload()} />
+        )}
 
         <section style={{ ...cardStyle(), gridColumn: "span 12" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>

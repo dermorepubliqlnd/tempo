@@ -1,4 +1,5 @@
 import { useAssigneePicker } from "../components/AssigneePicker";
+import { OWNER_TRANSFER_ENABLED } from "../lib/ownerTransfer";
 import DateInput from "../components/DateInput";
 import { useProjectStartDatePrompt } from "../components/ProjectStartDatePrompt";
 import ValidateCompletionModal from "../components/ValidateCompletionModal";
@@ -6869,14 +6870,17 @@ export default function Projects() {
                   bulkUpdateProjects({ project_type_id: match?.id ?? null });
                 }}
               />
-              <FieldPickerButton
-                label="Owner"
-                options={people.map((x) => x.name)}
-                onPick={(v) => {
-                  const person = people.find((x) => x.name === v);
-                  bulkUpdateProjects({ owner_id: person?.id ?? null });
-                }}
-              />
+              {/* phase242: owners change through Transfer Ownership (WBS › Request) or a logged Full Access correction. */}
+              {!OWNER_TRANSFER_ENABLED && (
+                <FieldPickerButton
+                  label="Owner"
+                  options={people.map((x) => x.name)}
+                  onPick={(v) => {
+                    const person = people.find((x) => x.name === v);
+                    bulkUpdateProjects({ owner_id: person?.id ?? null });
+                  }}
+                />
+              )}
               <FieldPickerButton
                 label="Stage"
                 options={["Pause", "Resume", "Cancel project"]}
