@@ -24,8 +24,9 @@
 --     transfers are never rewritten); logged as a correction.
 --   * Every change lands in project_owner_history with who / why / note /
 --     approved / accepted, plus a project note (Audit Trail + weekly report).
---   * Direct owner_id edits are blocked outside these paths (preview-gated
---     until release, so live Full Access edits keep working until then).
+--   * Once a project has started, direct owner_id edits are blocked outside
+--     these paths (Drafts keep the WBS Owner field). Preview-gated until
+--     release, so live Full Access edits keep working until then.
 --
 -- PREVIEW-GATED via r2_owner_transfer_enabled(); release = phase242b.
 -- Additive: new table, new columns, new functions, one new trigger, one cron job.
@@ -152,7 +153,7 @@ begin
   if new.owner_id is not distinct from old.owner_id then return new; end if;
   if coalesce(current_setting('app.owner_transfer', true), '') = 'on' then return new; end if;
   if public.my_person_id() is null then return new; end if;               -- system jobs
-  if coalesce(old.wbs_status, 'draft') = 'draft' and coalesce(old.is_unsaved, false) then return new; end if; -- brand-new project
+  if coalesce(old.wbs_status, 'draft') = 'draft' then return new; end if;  -- Draft (not started): owner set on the WBS
   if not public.r2_owner_transfer_enabled() then return new; end if;     -- live keeps the old behaviour until release
   raise exception 'Change the owner with WBS › Request › Transfer Ownership. Full Access can correct it from the project Overview › Ownership.';
 end;

@@ -5379,6 +5379,11 @@ export default function WbsPlanning() {
   // per-task Done-lock above. Locked regardless of canEditWbs/revision
   // status.
   const anyTaskDone = tasks.some((t) => t.status === "Done");
+  // 2026-12-04 (Sandra): once a project has started, Project Information only
+  // allows Name, Priority, Category, Source, Project Type, Planning Type,
+  // Complexity and Description without approval. Owner moves via Request ›
+  // Transfer Ownership; dates via extensions / re-baseline.
+  const projectStarted = project.wbs_status !== "draft";
 
   // Design spec item 7 (Sandra, 2026-07-29): group the latest applied
   // revision's changes by task_id for the task list's Changes/Notes
@@ -7863,11 +7868,15 @@ export default function WbsPlanning() {
 
               <label style={{ display: "grid", gap: 5 }}>
                 <span style={{ fontSize: 10.5, fontWeight: 700, color: "#304963" }}>Owner <span style={{ color: "#d92d20" }}>*</span></span>
-                <div className="wbs-field-box" style={{ ...infoFieldBoxStyle(!!owner, undefined, !canEditWbs), width: "100%" }}>
+                <div
+                  className="wbs-field-box"
+                  title={projectStarted ? "The project has started. Change the owner with Request › Transfer Ownership." : undefined}
+                  style={{ ...infoFieldBoxStyle(!!owner, undefined, !canEditWbs || projectStarted), width: "100%" }}
+                >
 <div style={{ display: "flex", alignItems: "center", width: "100%", minWidth: 0 }}>
                                       <InlineSelect
                                         value={owner?.name ?? ""}
-                                        editable={canEditWbs && (!OWNER_TRANSFER_ENABLED || !!project.is_unsaved)}
+                                        editable={canEditWbs && !projectStarted}
                                         alwaysSelect
                                         searchable
                                         allowEmpty
@@ -7885,9 +7894,13 @@ export default function WbsPlanning() {
               <label style={{ display: "grid", gap: 5 }}>
                 <span style={{ fontSize: 10.5, fontWeight: 700, color: "#304963" }}>Start Date <span style={{ color: "#d92d20" }}>*</span></span>
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <div className="wbs-field-box" style={{ ...infoFieldBoxStyle(!!project.start_date, undefined, !canEditWbs || anyTaskDone), width: "100%" }}>
+                  <div
+                    className="wbs-field-box"
+                    title={projectStarted ? "The project has started. Its dates move only through an extension or a re-baseline." : undefined}
+                    style={{ ...infoFieldBoxStyle(!!project.start_date, undefined, !canEditWbs || anyTaskDone || projectStarted), width: "100%" }}
+                  >
 <div style={{ display: "flex", alignItems: "center", width: "100%" }}>
-                    <InlineDate value={project.start_date} editable={canEditWbs && !anyTaskDone} onCommit={(v) => saveProjectField({ start_date: v })} />
+                    <InlineDate value={project.start_date} editable={canEditWbs && !anyTaskDone && !projectStarted} onCommit={(v) => saveProjectField({ start_date: v })} />
                       <Calendar size={14} style={{ color: "var(--muted)", marginLeft: "auto", marginRight: 4, pointerEvents: "none" }} />
                     </div>
                   </div>
@@ -7999,12 +8012,12 @@ export default function WbsPlanning() {
               {!typeIsOperational && (
                 <label
                   title="For an open bucket of small requests (e.g. quick content revisions) rather than a project with an end deliverable. Project Health shows Ongoing and no baseline variance is tracked; tasks keep due dates, Overdue and extension requests."
-                  style={{ display: "flex", alignItems: "center", gap: 8, alignSelf: "end", padding: "8px 2px", fontSize: 11.5, color: "#304963", cursor: canManageWbs && canEditWbs ? "pointer" : "default" }}
+                  style={{ display: "flex", alignItems: "center", gap: 8, alignSelf: "end", padding: "8px 2px", fontSize: 11.5, color: "#304963", cursor: canManageWbs && canEditWbs && !projectStarted ? "pointer" : "default" }}
                 >
                   <input
                     type="checkbox"
                     checked={!!project.is_ongoing_container}
-                    disabled={!canManageWbs || !canEditWbs}
+                    disabled={!canManageWbs || !canEditWbs || projectStarted}
                     onChange={(e) => saveProjectField({ is_ongoing_container: e.target.checked, is_operational: e.target.checked })}
                   />
                   <span>
