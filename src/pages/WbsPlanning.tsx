@@ -1367,7 +1367,7 @@ export default function WbsPlanning() {
           .order("id")
           .range(from, to)
       ),
-      supabase.from("projects").select("id,owner_id,start_date,end_date,wbs_status,status,paused_at,resumed_at,cancelled_at,completed_at,actual_close_date").eq("is_archived", false),
+      supabase.from("projects").select("id,owner_id,start_date,end_date,wbs_status,status,paused_at,resumed_at,cancelled_at,completed_at,actual_close_date,history_only").eq("is_archived", false),
       supabase.from("work_types").select("id,name,is_active,sort_order,is_fixed_schedule").order("sort_order"),
       supabase.from("output_types").select("id,name,is_active,sort_order,counts_deliverable").order("sort_order"),
       supabase.from("work_type_output_types").select("work_type_id,output_type_id"),

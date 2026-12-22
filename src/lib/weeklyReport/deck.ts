@@ -562,7 +562,7 @@ export function placeholderize(xml: string): string {
   });
 }
 
-async function transplant(genBuf: ArrayBuffer, tplBuf: ArrayBuffer, kinds: ("cover" | "content")[], patches: (ChartPatch | null)[]): Promise<Blob> {
+export async function transplant(genBuf: ArrayBuffer, tplBuf: ArrayBuffer, kinds: ("cover" | "content")[], patches: (ChartPatch | null)[]): Promise<Blob> {
   const gen = await JSZip.loadAsync(genBuf);
   const tpl = await JSZip.loadAsync(tplBuf);
   const ct = await tpl.file("[Content_Types].xml")!.async("string");

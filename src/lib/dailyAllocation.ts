@@ -68,6 +68,8 @@ export interface UtilProjectRow {
   actual_close_date?: string | null;
   paused_at?: string | null;
   resumed_at?: string | null;
+  // phase245: finished Notion projects are records only, never load.
+  history_only?: boolean | null;
 }
 
 /** phase118 (Sandra, 2026-09-24): pausing is meant to free bandwidth, so a
@@ -100,7 +102,7 @@ function taskStopDate(t: UtilTaskRow): string | null {
   if (t.status === "Done") return dateOnly(t.actual_completion_date);
   return null;
 }
-function projectStopDate(p: UtilProjectRow | undefined): string | null {
+export function projectStopDate(p: UtilProjectRow | undefined): string | null {
   if (!p) return null;
   if (p.status === "Cancelled") return dateOnly(p.cancelled_at);
   if (p.status === "Completed") return dateOnly(p.completed_at) ?? dateOnly(p.actual_close_date);
@@ -392,7 +394,11 @@ export interface AllocationEngine {
 }
 
 export function createAllocationEngine(config: AllocationEngineConfig): AllocationEngine {
-  const { tasks, projects, holidays, availability = [], assigneeHistory, ownerHistory, todayStr, deletedHours = [] } = config;
+  const { tasks, holidays, availability = [], assigneeHistory, ownerHistory, todayStr, deletedHours = [] } = config;
+
+  // 2026-12-22: Notion history has no hours in Tempo, so its owner's PM
+  // allowance must not appear on past days either.
+  const projects = config.projects.filter((p) => !p.history_only);
 
   const parentTaskIds = parentTaskIdsOf(tasks);
   const leafTasks = tasks.filter((t) => !parentTaskIds.has(t.id));
