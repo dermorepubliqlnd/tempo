@@ -89,9 +89,9 @@ export default function TeamWorkloadReport() {
       const r1 = (n: number) => Math.round(n * 10) / 10;
       save(await buildXlsx([
         {
-          name: "People", percent: [9, 15], widths: [28, 24, 10, 10, 10, 12, 12, 12, 12, 12, 14, 12, 12, 12, 11, 10, 14, 12, 12, 12, 14, 12, 12, 13],
-          headers: ["Team Member", "Role", "Period", "Projects Owned", "Projects Supported", "Projects Taken Over", "Available Hours", "Planned Hours", "Hours Over (+) or Free (-)", "Planned Utilization", "Level", "Logged Hours", "Logged: Projects", "Logged: Ongoing", "Tasks Done", "On Time %", "Tasks Scored", "Hours Added After Start", "Revisions", "Extensions Approved", "Handled to Date (Owned)", "Completed", "Cancelled", "From Notion", "Logged: Non-Project"],
-          rows: rows.map((r) => [r.person.name, r.role, period!.label, r.owned, r.supported, r.takenOver, r1(r.cap), r1(r.planned), r1(r.over), r.util / 100, tierOf(r.util).label, r1(r.logged), r1(r.loggedProjects), r1(r.loggedOngoing), r.done, r.scored ? r.onTime / r.scored : null, r.scored, r.addedHours, r.revisions, r.extensions, r.handled, r.completed, r.cancelled, r.fromNotion, r1(r.loggedOther)]),
+          name: "People", percent: [9, 15, 25], widths: [28, 24, 10, 10, 10, 12, 12, 12, 12, 12, 14, 12, 12, 12, 11, 10, 14, 12, 12, 12, 14, 12, 12, 13],
+          headers: ["Team Member", "Role", "Period", "Projects Owned", "Projects Supported", "Projects Taken Over", "Available Hours", "Planned Hours", "Hours Over (+) or Free (-)", "Planned Utilization", "Level", "Logged Hours", "Logged: Projects", "Logged: Ongoing", "Tasks Done", "On Time %", "Tasks Scored", "Hours Added After Start", "Revisions", "Extensions Approved", "Handled to Date (Owned)", "Completed", "Cancelled", "From Notion", "Logged: Non-Project", "Logged % of Available (to date)"],
+          rows: rows.map((r) => [r.person.name, r.role, period!.label, r.owned, r.supported, r.takenOver, r1(r.cap), r1(r.planned), r1(r.over), r.util / 100, tierOf(r.util).label, r1(r.logged), r1(r.loggedProjects), r1(r.loggedOngoing), r.done, r.scored ? r.onTime / r.scored : null, r.scored, r.addedHours, r.revisions, r.extensions, r.handled, r.completed, r.cancelled, r.fromNotion, r1(r.loggedOther), r.loggedPct === null ? null : r.loggedPct / 100]),
         },
         {
           name: "Projects", widths: [28, 12, 52, 14, 12, 12, 14, 14, 34],
@@ -147,7 +147,7 @@ export default function TeamWorkloadReport() {
         <Card k="Projects carried" v={String(s.projects + s.ongoing)} s={`${s.projects} project${s.projects === 1 ? "" : "s"} + ${s.ongoing} ongoing`} tip="Started projects the team owned or worked on in this period. Each project counts once, even if several people share it." />
         <Card k="Team planned utilization" v={`${s.util}%`} s={`${h0(s.planned)}h of ${h0(s.cap)}h available`} color={tierFg(s.util)} tip="Planned hours ÷ available hours, the same calculation as the Utilization page (committed work)." />
         <Card k="Over capacity" v={`${s.over.length} of ${shown.length}`} s={s.over.length ? names(s.over.map(first)) : s.spikes.length ? `Monthly peak: ${names(s.spikes.map(first))}` : "Nobody above 100%"} color={s.over.length ? TIER_FG.overloaded : undefined} tip="People whose planned hours are above their available hours for the whole period." />
-        <Card k="Unplanned hours left" v={`${h0(s.free)}h`} s={s.room.length ? `Most room: ${names(s.room.slice(0, 3).map(first))}` : "Nobody below 60%"} tip="Available hours with nothing planned yet, across everyone below 100%. Covers the whole period, including days already past." />
+        <Card k="Hours not planned" v={`${h0(s.free)}h`} s={s.room.length ? `Has room: ${names(s.room.slice(0, 3).map(first))}` : s.busy.length ? "Mostly used by work not planned in Tempo" : "Nobody below 60%"} tip="Available hours with nothing planned, across everyone below 100%. Not the same as free time: sessions, meetings and admin are often logged without a plan. Has room = both planned and logged hours below 60%." />
       </div>
 
       <div className="tw-wrap">
@@ -162,7 +162,7 @@ export default function TeamWorkloadReport() {
               <th aria-sort={ariaSort("planned")}><Sort k="planned">Planned Hours</Sort></th>
               <th className="l" aria-sort={ariaSort("util")}><Sort k="util">Planned Utilization</Sort></th>
               <th className="l">{qtr ? "By Month" : "Last 3 Months"}</th>
-              <th title="Confirmed and approved time only">Logged Hours</th>
+              <th title="Confirmed and approved time only. The % compares logged hours with available hours so far.">Logged Hours</th>
               <th title={`Target ${ON_TIME_TARGET}%. Same rules as Productivity › Timeliness, against the current due date.`}>On-Time Tasks</th>
               <th className="l">Main Drivers</th>
             </tr>
@@ -185,7 +185,7 @@ export default function TeamWorkloadReport() {
                   <td className="l"><div className="tw-mini">{r.trend.map((m) => (
                     <div key={m.month} title={`${monthShort(m.month)}: ${m.util}% planned`}><span><i style={{ height: Math.max(3, (Math.min(m.util, 120) / 120) * 26), background: barColor(m.util) }} /></span>{monthShort(m.month)}</div>
                   ))}</div></td>
-                  <td>{h0(r.logged)}h<div className="tw-muted" style={{ whiteSpace: "nowrap" }}>{h0(r.loggedOther)}h non-project</div></td>
+                  <td style={{ whiteSpace: "nowrap" }}>{h0(r.logged)}h{r.loggedPct !== null && <span className="tw-muted"> · {r.loggedPct}%</span>}<div className="tw-muted">{h0(r.loggedOther)}h non-project</div></td>
                   <td>{r.rate === null ? <span className="tw-muted" title={`Fewer than ${MIN_TASKS_FOR_RATE} finished tasks`}>Too few</span> : <b style={{ color: RATE_FG[rateTone(r.rate)] }}>{r.rate}%</b>}</td>
                   <td className="l tw-drv">{r.drivers.slice(0, 2).join(", ") || <span className="tw-muted">Running as planned</span>}</td>
                 </tr>
@@ -197,7 +197,7 @@ export default function TeamWorkloadReport() {
       </div>
 
       <p className="tw-foot">
-        The dark line marks 100% of available hours. Select a row to see the projects and hours behind it. A project handed over during the period counts for both owners, but only once in the team total.
+        The dark line marks 100% of available hours. The % beside Logged Hours is the share of available hours logged{period.open ? " up to yesterday" : ""}. Select a row to see the projects and hours behind it. A project handed over during the period counts for both owners, but only once in the team total.
         {" "}Projects Handled to Date includes finished projects from the old Notion tracker; those have no planned or logged hours here. Former team members are left out.
       </p>
 
@@ -227,7 +227,7 @@ function Drawer({ r, period, onClose }: { r: WorkloadRow; period: Period; onClos
       <aside role="dialog" aria-modal="true" aria-label={`Workload details for ${r.person.name}`}>
         <header><div><h2>{r.person.name}</h2><div className="tw-muted">{r.role} · {period.label}</div></div><button type="button" onClick={onClose} aria-label="Close" autoFocus><X size={18} /></button></header>
         <div className="tw-body">
-          <div className="tw-gap" style={{ borderLeftColor: barColor(r.util) }}><b>{r.util}% planned · {tierOf(r.util).label}</b><br />{h0(r.planned)}h planned against {h0(r.cap)}h available: {diff > 0 ? `${h0(diff)}h over capacity.` : diff < 0 ? `${h0(-diff)}h of room.` : "exactly full."}</div>
+          <div className="tw-gap" style={{ borderLeftColor: barColor(r.util) }}><b>{r.util}% planned · {tierOf(r.util).label}</b><br />{h0(r.planned)}h planned against {h0(r.cap)}h available: {diff > 0 ? `${h0(diff)}h over capacity.` : diff < 0 ? `${h0(-diff)}h not planned.` : "exactly full."}{r.busyUnplanned && <><br />But {r.loggedPct}% of available hours so far were logged, so this is work that isn't planned in Tempo, not free time.</>}</div>
 
           <h3>Projects behind the load</h3>
           {r.lines.length ? (

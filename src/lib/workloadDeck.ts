@@ -24,7 +24,7 @@ export async function buildWorkloadOnePager(rows: WorkloadRow[], s: WorkloadSumm
   const stats: [string, string, string][] = [
     ["Projects carried", String(s.projects + s.ongoing), `${s.projects} projects + ${s.ongoing} ongoing`],
     ["Team planned utilization", `${s.util}%`, `${h0(s.planned)}h of ${h0(s.cap)}h available`],
-    ["Unplanned hours left", `${h0(s.free)}h`, "Across people below 100%"],
+    ["Hours logged", `${h0(rows.reduce((n, r) => n + r.logged, 0))}h`, `${h0(rows.reduce((n, r) => n + r.loggedOther, 0))}h of it non-project`],
     ["On-time tasks", rate === null ? "—" : `${rate}%`, `Target ${ON_TIME_TARGET}% · ${s.onTime} of ${s.scored}`],
   ];
   stats.forEach(([k, v, sub], i) => {
@@ -38,11 +38,11 @@ export async function buildWorkloadOnePager(rows: WorkloadRow[], s: WorkloadSumm
   // One row per person: the bar and its facts sit on the same line.
   const list = rows.slice().sort((a, b) => b.util - a.util);
   const top = 2.62, headH = 0.34, rh = Math.min(0.42, 3.5 / Math.max(1, list.length));
-  const X = { name: 0.33, bar: 3.0, pct: 6.25, hrs: 6.95, own: 8.25, sup: 9.05, ot: 9.95, why: 10.75 };
-  const scale = 3.1 / Math.max(120, ...list.map((r) => r.util));
+  const X = { name: 0.33, bar: 3.0, pct: 5.7, hrs: 6.2, log: 7.5, own: 8.25, sup: 9.05, ot: 9.95, why: 10.75 };
+  const scale = 2.6 / Math.max(120, ...list.map((r) => r.util));
   const head = (x: number, w: number, t: string, align = "left") => txt(x, top, w, headH, t, { fontFace: FB, fontSize: 9.5, color: B.mahogany, valign: "middle", align });
-  head(X.name, 2.6, "Team member"); head(X.bar, 3.1, "Planned utilization (line = 100%)"); head(X.hrs, 1.25, "Planned / avail.", "right");
-  head(X.own, 0.75, "Owned", "right"); head(X.sup, 0.85, "Supported", "right"); head(X.ot, 0.7, "On time", "right"); head(X.why, 2.25, "Main drivers");
+  head(X.name, 2.6, "Team member"); head(X.bar, 2.7, "Planned utilization (line = 100%)"); head(X.hrs, 1.25, "Planned / avail.", "right");
+  head(X.log, 0.75, "Logged %", "right"); head(X.own, 0.75, "Owned", "right"); head(X.sup, 0.85, "Supported", "right"); head(X.ot, 0.7, "On time", "right"); head(X.why, 2.25, "Main drivers");
   list.forEach((r, i) => {
     const y = top + headH + i * rh, cell = { valign: "middle", fontSize: 10, fit: "shrink" };
     if (i % 2 === 0) sl.addShape(pptx.ShapeType.rect, { x: 0.33, y, w: 12.67, h: rh, fill: { color: B.clinical }, line: { type: "none" } });
@@ -50,17 +50,18 @@ export async function buildWorkloadOnePager(rows: WorkloadRow[], s: WorkloadSumm
     if (r.util > 0) sl.addShape(pptx.ShapeType.rect, { x: X.bar, y: y + rh * 0.26, w: Math.max(0.03, r.util * scale), h: rh * 0.48, fill: { color: color(r.util) }, line: { type: "none" } });
     txt(X.pct, y, 0.6, rh, `${r.util}%`, { ...cell, fontFace: FB, color: r.util > 100 ? B.renew : B.onyx });
     txt(X.hrs, y, 1.25, rh, `${h0(r.planned)}h / ${h0(r.cap)}h`, { ...cell, align: "right" });
+    txt(X.log, y, 0.75, rh, r.loggedPct === null ? "—" : `${r.loggedPct}%`, { ...cell, align: "right" });
     txt(X.own, y, 0.75, rh, String(r.owned), { ...cell, align: "right" });
     txt(X.sup, y, 0.85, rh, String(r.supported), { ...cell, align: "right" });
     txt(X.ot, y, 0.7, rh, r.rate === null ? "Too few" : `${r.rate}%`, { ...cell, align: "right", color: r.rate === null ? B.taupe : B.onyx });
     txt(X.why, y, 2.25, rh, r.drivers.slice(0, 2).join(", ") || "Running as planned", { ...cell, fontSize: 8.5 });
   });
   sl.addShape(pptx.ShapeType.line, { x: X.bar + 100 * scale, y: top + headH, w: 0, h: rh * list.length, line: { color: B.onyx, width: 1 } });
-  txt(0.33, 6.58, 10.6, 0.2, `Planned = hours scheduled on started projects, including project management time. Data from Tempo as of ${asOf}.`, { fontSize: 8, color: B.taupe });
+  txt(0.33, 6.58, 10.6, 0.2, `Planned = hours scheduled on started projects, including project management time. Logged % = share of available hours logged so far, planned or not. Data from Tempo as of ${asOf}.`, { fontSize: 8, color: B.taupe });
 
   sl.addNotes([
     s.takeaway, "",
-    ...list.map((r) => `${r.person.name} (${r.role}): ${r.util}% planned, ${tierOf(r.util).label}. ${h0(r.planned)}h planned vs ${h0(r.cap)}h available, ${h0(r.logged)}h logged (${h0(r.loggedOther)}h non-project). Owns ${r.owned}, supports ${r.supported}. ${r.drivers.join(", ") || "Running as planned"}. Handled to date: ${r.handled} owned (${r.completed} completed, ${r.cancelled} cancelled; ${r.fromNotion} from Notion).`),
+    ...list.map((r) => `${r.person.name} (${r.role}): ${r.util}% planned, ${tierOf(r.util).label}. ${h0(r.planned)}h planned vs ${h0(r.cap)}h available, ${h0(r.logged)}h logged (${h0(r.loggedOther)}h non-project${r.loggedPct === null ? "" : `, ${r.loggedPct}% of available hours so far`}). Owns ${r.owned}, supports ${r.supported}. ${r.drivers.join(", ") || "Running as planned"}. Handled to date: ${r.handled} owned (${r.completed} completed, ${r.cancelled} cancelled; ${r.fromNotion} from Notion).`),
   ].join("\n"));
   const gen = (await pptx.write({ outputType: "arraybuffer" })) as ArrayBuffer;
   const res = await fetch(templateUrl);

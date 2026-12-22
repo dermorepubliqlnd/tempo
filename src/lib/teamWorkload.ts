@@ -14,6 +14,10 @@
 //   period, incl. Notion history. Cancelled only counts if work had started
 //   (it had tasks), and is never counted as completed.
 // - On time: lib/timeliness.ts, current due date, same as Productivity > Timeliness.
+// - Logged share: hours logged ÷ available hours, up to yesterday while the
+//   period is open. "Has room" needs BOTH plan and logged share below 60%; a
+//   low plan with a normal logged share means work that isn't planned in Tempo
+//   (sessions, meetings, admin), not free time.
 // - Added after start / revisions are recorded from Oct 8 / Oct 13, 2026.
 import { supabase } from "./supabaseClient";
 import { fetchAllRows } from "./fetchAllRows";
@@ -122,6 +126,9 @@ export interface WorkloadRow {
   cap: number; planned: number; util: number; over: number;
   trend: { month: string; util: number; cap: number }[];
   logged: number; loggedProjects: number; loggedOngoing: number; loggedOther: number;
+  /** % of available hours logged so far; null before any working day has passed. */
+  loggedPct: number | null;
+  busyUnplanned: boolean;
   done: number; scored: number; onTime: number; rate: number | null;
   addedHours: number; addedTasks: number; revisions: number; extensions: number;
   handled: number; completed: number; cancelled: number; fromNotion: number; handledSupported: number;
@@ -229,10 +236,15 @@ export function createWorkload(d: WorkloadData, today: string) {
 
     // Logged
     const loggedBy = new Map<string, number>();
+    const yesterday = toISO(addDays(parseLocalDate(today), -1));
+    const upTo = to < today ? to : yesterday;
+    let loggedToDate = 0, capToDate = 0;
+    for (let x = parseLocalDate(from); toISO(x) <= upTo; x = addDays(x, 1)) capToDate += capOn(person, toISO(x));
     let loggedOther = 0, loggedProjects = 0, loggedOngoing = 0;
     for (const e of entriesOf.get(person.id) ?? []) {
       if (!inP(localDay(e.started_at))) continue;
       const h = (e.duration_minutes ?? 0) / 60;
+      if (localDay(e.started_at) <= upTo) loggedToDate += h;
       if (!e.task_id) { loggedOther += h; continue; }
       const pid = taskById.get(e.task_id)?.project_id;
       if (pid && projectById.get(pid)?.is_operational) loggedOngoing += h; else loggedProjects += h;
@@ -300,6 +312,11 @@ export function createWorkload(d: WorkloadData, today: string) {
     if (revisions) drivers.push(plural(revisions, "revision"));
     if (extensions) drivers.push(plural(extensions, "extension"));
 
+    const logged = loggedProjects + loggedOngoing + loggedOther;
+    if (logged > 0 && loggedOther / logged >= 0.5) drivers.push(`${h0(loggedOther)}h non-project time`);
+    const util = utilOf(planned, cap);
+    const loggedPct = capToDate > 0 ? Math.round((loggedToDate / capToDate) * 100) : null;
+
     // Handled to date
     let handled = 0, completed = 0, cancelled = 0, fromNotion = 0, handledSupported = 0;
     for (const p of d.projects) {
@@ -321,9 +338,9 @@ export function createWorkload(d: WorkloadData, today: string) {
     const i = allMonths.indexOf(last);
     const tm = period.months.length > 1 || period.key.includes("Q") ? period.months : allMonths.slice(Math.max(0, i - 2), i + 1);
     return {
-      person, role: person.job_title ?? "Team member", owned, supported, takenOver, cap, planned, util: utilOf(planned, cap), over: planned - cap,
+      person, role: person.job_title ?? "Team member", owned, supported, takenOver, cap, planned, util, loggedPct, busyUnplanned: cap > 0 && util < 60 && loggedPct !== null && loggedPct >= 60, over: planned - cap,
       trend: tm.map((m) => ({ month: m, cap: capFor(person, m), util: utilOf(monthPlanned(person, m), capFor(person, m)) })),
-      logged: loggedProjects + loggedOngoing + loggedOther, loggedProjects, loggedOngoing, loggedOther,
+      logged, loggedProjects, loggedOngoing, loggedOther,
       done, scored, onTime, rate: scored >= MIN_TASKS_FOR_RATE ? Math.round((onTime / scored) * 100) : null,
       addedHours: r1(addedHours), addedTasks: added.length, revisions, extensions,
       handled, completed, cancelled, fromNotion, handledSupported, lines, drivers,
@@ -339,7 +356,7 @@ const fmt = (iso: string) => parseLocalDate(iso).toLocaleDateString("en-US", { m
 // ------------------------------------------------------------------ summary
 export interface WorkloadSummary {
   takeaway: string; headline: string; projects: number; ongoing: number; planned: number; cap: number; util: number;
-  over: WorkloadRow[]; room: WorkloadRow[]; spikes: WorkloadRow[]; free: number; scored: number; onTime: number;
+  over: WorkloadRow[]; room: WorkloadRow[]; spikes: WorkloadRow[]; busy: WorkloadRow[]; free: number; scored: number; onTime: number;
 }
 export const first = (r: WorkloadRow) => r.person.name.split(" ")[0];
 export const names = (l: string[]) => (l.length <= 1 ? l.join("") : l.length === 2 ? l.join(" and ") : `${l.slice(0, -1).join(", ")}, and ${l[l.length - 1]}`);
@@ -348,19 +365,20 @@ export function summarize(rows: WorkloadRow[], period: Period): WorkloadSummary 
   const planned = rows.reduce((s, r) => s + r.planned, 0), cap = rows.reduce((s, r) => s + r.cap, 0);
   const util = cap ? displayPct((planned / cap) * 100) : 0;
   const by = (a: WorkloadRow, b: WorkloadRow) => b.util - a.util;
-  const over = rows.filter((r) => r.util > 100).sort(by), room = rows.filter((r) => r.cap > 0 && r.util < 60).sort((a, b) => by(b, a));
+  const over = rows.filter((r) => r.util > 100).sort(by), busy = rows.filter((r) => r.busyUnplanned).sort((a, b) => (b.loggedPct ?? 0) - (a.loggedPct ?? 0)), room = rows.filter((r) => r.cap > 0 && r.util < 60 && !r.busyUnplanned).sort((a, b) => by(b, a));
   const spikes = period.months.length > 1 ? rows.filter((r) => r.util <= 100 && r.trend.some((t) => t.util > 100)) : [];
   const ids = new Map<string, boolean>();
   rows.forEach((r) => r.lines.forEach((l) => { if (l.role === "Owner" || l.role === "Supporting") ids.set(l.id, l.ongoing); }));
   const ongoing = [...ids.values()].filter(Boolean).length;
   const n = (l: WorkloadRow[]) => names(l.map(first));
   const spike = spikes.length ? ` ${n(spikes)} went over 100% in at least one month.` : "";
+  const low = busy.length ? ` ${busy.length > 3 ? `${busy.length} people` : n(busy)} ${busy.length === 1 ? "has" : "have"} little planned but logged ${busy.length === 1 ? `${busy[0].loggedPct}%` : `at least ${Math.min(...busy.map((r) => r.loggedPct ?? 0))}%`} of ${busy.length === 1 ? "the" : "their"} available hours, so much of their work isn't planned in Tempo.` : "";
   const takeaway = !rows.length ? "No team members match these filters."
-    : over.length ? `${n(over)} ${over.length === 1 ? "is" : "are"} over capacity in ${period.label}, while the team overall is at ${util}%.${room.length ? ` ${n(room)} ${room.length === 1 ? "has" : "have"} room to take on work.` : " Nobody is below 60%."}${spike}`
-    : `Nobody is over capacity in ${period.label}. The team is at ${util}%.${room.length ? ` ${n(room)} ${room.length === 1 ? "has" : "have"} room to take on work.` : ""}${spike}`;
+    : over.length ? `${n(over)} ${over.length === 1 ? "is" : "are"} over capacity in ${period.label}, while the team overall is at ${util}%.${room.length ? ` ${n(room)} ${room.length === 1 ? "has" : "have"} room to take on work.` : ""}${low}${spike}`
+    : `Nobody is over capacity in ${period.label}. The team is at ${util}%.${room.length ? ` ${n(room)} ${room.length === 1 ? "has" : "have"} room to take on work.` : ""}${low}${spike}`;
   return {
-    takeaway, headline: over.length ? `${over.length} of ${rows.length} team members ${over.length === 1 ? "is" : "are"} over capacity; team at ${util}%` : `Nobody is over capacity; team at ${util}%`,
-    projects: ids.size - ongoing, ongoing, planned, cap, util, over, room, spikes, free: rows.reduce((s, r) => s + Math.max(0, r.cap - r.planned), 0),
+    takeaway, headline: over.length ? `${over.length} of ${rows.length} team members ${over.length === 1 ? "is" : "are"} over capacity; team at ${util}%` : `Nobody is over planned capacity; team planned at ${util}%`,
+    projects: ids.size - ongoing, ongoing, planned, cap, util, over, room, spikes, busy, free: rows.reduce((s, r) => s + Math.max(0, r.cap - r.planned), 0),
     scored: rows.reduce((s, r) => s + r.scored, 0), onTime: rows.reduce((s, r) => s + r.onTime, 0),
   };
 }
