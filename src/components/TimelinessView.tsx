@@ -218,7 +218,10 @@ export default function TimelinessView() {
     const dueUsed = baseline === "current" ? d10(t.current_due_date) : d10(t.committed_due_date ?? t.original_due_date ?? t.current_due_date);
     let bucket: Bucket;
     if (loggedLate) bucket = "logged_late";
-    else if (baseline === "current" && t.completion_timing) {
+    // The stamp is set at the moment of completion. When an extension that was
+    // still waiting got approved afterwards, the task met its approved date, so
+    // a "late" stamp gives way to the dates.
+    else if (baseline === "current" && t.completion_timing && !(t.completion_timing === "late" && dueUsed && doneOn <= dueUsed)) {
       bucket = t.completion_timing === "early" ? "early" : t.completion_timing === "late" ? "late" : "on_time";
     } else if (!dueUsed) bucket = "on_time";
     else bucket = doneOn < dueUsed ? "early" : doneOn > dueUsed ? "late" : "on_time";
