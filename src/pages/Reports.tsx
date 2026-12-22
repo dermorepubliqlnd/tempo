@@ -8,6 +8,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Presentation, Download, RotateCcw, Loader2, CalendarRange, ChevronDown, ChevronRight, Info } from "lucide-react";
 import { METRIC_DEFINITIONS, LOGGED_VS_EXPECTED_LABEL } from "../lib/metrics";
 import { useSession } from "../lib/useSession";
+import { useSearchParams } from "react-router-dom";
+import TeamWorkloadReport from "../components/TeamWorkloadReport";
 import { loadWeeklyReport, defaultReportMonday, weekOf, type WeeklyReportData } from "../lib/weeklyReport/data";
 import { defaultDeckText, weekLabel, activeListPages, type DeckText, type SlideKey } from "../lib/weeklyReport/text";
 import { toISO, addDays, parseLocalDate } from "../lib/workingDays";
@@ -27,7 +29,40 @@ const SLIDES: { key: SlideKey; eyebrow: string; optional?: "drivers" | "training
   { key: "activeList", eyebrow: "Active projects · eyebrow (titles read Active Projects - <type>)", optional: "activeList" },
 ];
 
+type ReportTab = "weekly" | "workload";
+
+/** Reports page shell: access check + tabs. Both reports are for people with
+ * Reports access only (Roles & Permissions > Reports). */
 export default function Reports() {
+  const { person: me, loading } = useSession();
+  const [params, setParams] = useSearchParams();
+  const tab: ReportTab = params.get("report") === "workload" ? "workload" : "weekly";
+  if (loading) return null;
+  if (!canAccessPage(me, "reports")) {
+    return (
+      <div>
+        <h1>Reports</h1>
+        <p className="subtitle">Admin only.</p>
+        <div className="card"><p style={{ margin: 0, fontSize: 12.5 }}>Reports are available to Full Access users.</p></div>
+      </div>
+    );
+  }
+  const go = (t: ReportTab) => setParams(t === "weekly" ? {} : { report: t }, { replace: true });
+  return (
+    <div>
+      <style>{CSS}</style>
+      <h1>Reports</h1>
+      <p className="subtitle">{tab === "weekly" ? "Generate PowerPoint decks from live Tempo data, on the Dermorepubliq template." : "What each person carries, how it compares with their available hours, and what is driving it."}</p>
+      <div className="rp-tabs" role="tablist" aria-label="Reports">
+        <button type="button" role="tab" aria-selected={tab === "weekly"} onClick={() => go("weekly")}>Weekly Report</button>
+        <button type="button" role="tab" aria-selected={tab === "workload"} onClick={() => go("workload")}>Team Workload</button>
+      </div>
+      {tab === "weekly" ? <WeeklyReport /> : <TeamWorkloadReport />}
+    </div>
+  );
+}
+
+function WeeklyReport() {
   const { person: me, loading: sessionLoading } = useSession();
   const weeks = useMemo(() => {
     const first = defaultReportMonday();
@@ -83,15 +118,6 @@ export default function Reports() {
   }
 
   if (sessionLoading) return null;
-  if (!canAccessPage(me, "reports")) {
-    return (
-      <div>
-        <h1>Reports</h1>
-        <p className="subtitle">Admin only.</p>
-        <div className="card"><p style={{ margin: 0, fontSize: 12.5 }}>Reports are available to Full Access users.</p></div>
-      </div>
-    );
-  }
 
   const set = (fn: (t: DeckText) => DeckText) => setText((t) => (t ? fn(t) : t));
   const wk = weekOf(monday);
@@ -99,10 +125,6 @@ export default function Reports() {
 
   return (
     <div style={{ maxWidth: 1100 }}>
-      <style>{CSS}</style>
-      <h1>Reports</h1>
-      <p className="subtitle">Generate PowerPoint decks from live Tempo data, on the Dermorepubliq template.</p>
-
       <div className="card rp-head">
         <div className="rp-title"><Presentation size={18} /> <strong>L&amp;D Weekly Report</strong> <span className="rp-muted">· for Brad · {text ? 7 + (text.include.drivers && data?.drivers.rows.length ? 1 : 0) + (text.include.training ? 1 : 0) + (text.include.appendix ? 1 : 0) + (text.include.activeList && data ? activeListPages(data) : 0) : 10} slides</span></div>
         <div className="rp-row">
@@ -220,6 +242,9 @@ function Section({ id, title, open, setOpen, children }: { id: string; title: st
 }
 
 const CSS = `
+.rp-tabs{display:flex;gap:22px;border-bottom:1px solid var(--border);margin:4px 0 16px}
+.rp-tabs button{border:0;background:none;font:inherit;font-size:13.5px;font-weight:600;color:var(--text-secondary);padding:9px 2px;margin-bottom:-1px;border-bottom:2px solid transparent;cursor:pointer}
+.rp-tabs button[aria-selected=true]{color:var(--accent);border-bottom-color:var(--accent)}
 .rp-head{display:flex;flex-direction:column;gap:12px}
 .rp-title{display:flex;align-items:center;gap:8px;color:var(--navy);font-size:14px}
 .rp-muted{color:var(--text-secondary);font-size:12px}

@@ -26,7 +26,21 @@ function isAbove(meId: string, personId: string | null, people: Map<string, Pers
   return false;
 }
 
-export default function OwnerTransfersPanel({ meId, isFullAccess, compact = false }: { meId: string | null | undefined; isFullAccess: boolean; compact?: boolean }) {
+export default function OwnerTransfersPanel({
+  meId,
+  isFullAccess,
+  compact = false,
+  bare = false,
+  visible = true,
+  onCount,
+}: {
+  meId: string | null | undefined;
+  isFullAccess: boolean;
+  compact?: boolean;
+  bare?: boolean;
+  visible?: boolean;
+  onCount?: (n: number) => void;
+}) {
   const { confirm, alert, dialog } = useConfirm();
   const [toApprove, setToApprove] = useState<OwnerTransferRow[]>([]);
   const [toAccept, setToAccept] = useState<OwnerTransferRow[]>([]);
@@ -63,7 +77,10 @@ export default function OwnerTransfersPanel({ meId, isFullAccess, compact = fals
   }, [load]);
 
   const total = toApprove.length + toAccept.length;
-  if (!OWNER_TRANSFER_ENABLED || !total) return null;
+  useEffect(() => {
+    onCount?.(total);
+  }, [total, onCount]);
+  if (!OWNER_TRANSFER_ENABLED || !total || !visible) return null;
 
   if (compact) {
     return (
@@ -169,13 +186,13 @@ export default function OwnerTransfersPanel({ meId, isFullAccess, compact = fals
   );
 
   return (
-    <div style={{ marginBottom: 16 }}>
+    <div style={{ marginBottom: bare ? 0 : 16 }}>
       {dialog}
       {toAccept.length > 0 && (
         <>
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-            <UserCheck size={15} style={{ color: "var(--accent)" }} />
-            <span style={{ fontSize: 13, fontWeight: 700, color: "var(--navy)" }}>Projects handed over to you ({toAccept.length})</span>
+            {!bare && <UserCheck size={15} style={{ color: "var(--accent)" }} />}
+            <span style={{ fontSize: bare ? 11.5 : 13, fontWeight: 700, color: bare ? "var(--text-secondary)" : "var(--navy)" }}>Projects handed over to you ({toAccept.length})</span>
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 14 }}>{toAccept.map((r) => card(r, "accept"))}</div>
         </>
@@ -183,8 +200,8 @@ export default function OwnerTransfersPanel({ meId, isFullAccess, compact = fals
       {toApprove.length > 0 && (
         <>
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-            <UserCheck size={15} style={{ color: "var(--accent)" }} />
-            <span style={{ fontSize: 13, fontWeight: 700, color: "var(--navy)" }}>Ownership transfers awaiting your approval ({toApprove.length})</span>
+            {!bare && <UserCheck size={15} style={{ color: "var(--accent)" }} />}
+            <span style={{ fontSize: bare ? 11.5 : 13, fontWeight: 700, color: bare ? "var(--text-secondary)" : "var(--navy)" }}>Awaiting your approval ({toApprove.length})</span>
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>{toApprove.map((r) => card(r, "approve"))}</div>
         </>

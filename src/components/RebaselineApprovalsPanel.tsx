@@ -29,7 +29,21 @@ interface TaskLite {
 
 const d10 = (v: string | null | undefined) => (v ?? "").slice(0, 10);
 
-export default function RebaselineApprovalsPanel({ meId, compact = false }: { meId: string | null | undefined; compact?: boolean }) {
+export default function RebaselineApprovalsPanel({
+  meId,
+  compact = false,
+  bare = false,
+  visible = true,
+  onCount,
+}: {
+  meId: string | null | undefined;
+  compact?: boolean;
+  // bare: no own heading (the Approval Center draws the section header).
+  bare?: boolean;
+  // visible = false: keep loading (for the count) but render nothing.
+  visible?: boolean;
+  onCount?: (n: number) => void;
+}) {
   const holidays = useHolidaySet();
   const { confirm, alert, dialog } = useConfirm();
   const [rows, setRows] = useState<RebaselineRequestRow[]>([]);
@@ -65,8 +79,11 @@ export default function RebaselineApprovalsPanel({ meId, compact = false }: { me
   useEffect(() => {
     load();
   }, [load]);
+  useEffect(() => {
+    onCount?.(rows.length);
+  }, [rows.length, onCount]);
 
-  if (!REBASELINE_ENABLED || !rows.length) return null;
+  if (!REBASELINE_ENABLED || !rows.length || !visible) return null;
 
   if (compact) {
     return (
@@ -126,12 +143,14 @@ export default function RebaselineApprovalsPanel({ meId, compact = false }: { me
     d10(a) === d10(b) ? <span style={{ color: "var(--muted)" }}>{fmt(a)}</span> : <span><span style={{ color: "var(--muted)", textDecoration: "line-through" }}>{fmt(a)}</span> → <strong>{fmt(b)}</strong></span>;
 
   return (
-    <div style={{ marginBottom: 16 }}>
+    <div style={{ marginBottom: bare ? 0 : 16 }}>
       {dialog}
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-        <GitBranch size={15} style={{ color: "var(--accent)" }} />
-        <span style={{ fontSize: 13, fontWeight: 700, color: "var(--navy)" }}>Re-baseline requests awaiting you ({rows.length})</span>
-      </div>
+      {!bare && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+          <GitBranch size={15} style={{ color: "var(--accent)" }} />
+          <span style={{ fontSize: 13, fontWeight: 700, color: "var(--navy)" }}>Re-baseline requests awaiting you ({rows.length})</span>
+        </div>
+      )}
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         {rows.map((r) => {
           const p = projects.get(r.project_id);

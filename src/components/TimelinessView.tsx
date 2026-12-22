@@ -32,22 +32,14 @@ import { fetchAllRows } from "../lib/fetchAllRows";
 import { useSession } from "../lib/useSession";
 import { selfAndTeamBelow } from "../lib/teamBelow";
 import { isStartedProject, isOverdueTask, type MetricProject } from "../lib/metrics";
-import { actualCompletionDateOf } from "../lib/taskTiming";
-import { buildHolidaySet, workingDayDelta, toISO } from "../lib/workingDays";
+import { classifyCompletion, rateTone, ON_TIME_TARGET, MIN_TASKS_FOR_RATE, COMPLETION_RULES_START, TEST_PROJECT_RE, WATCH_FROM, type Bucket, type Baseline } from "../lib/timeliness";
+import { buildHolidaySet, toISO } from "../lib/workingDays";
 import { formatDate } from "../lib/formatDate";
 import { toCsv } from "../lib/csv";
 import DateInput from "./DateInput";
 import MultiSelectFilter from "./MultiSelectFilter";
 
-const ON_TIME_TARGET = 90; // Sandra, 2026-12-22
-const WATCH_FROM = 75; // amber from here up to the target, red below
-const MIN_TASKS_FOR_RATE = 5;
-const COMPLETION_RULES_START = "2026-10-27";
-// First tasks were loaded into Tempo on this day. Earlier completions on projects
-// that came from Notion are migrated history, so they are never scored.
-const TEMPO_START = "2026-09-03";
 const taskId = (n: number | string | null | undefined) => (n ? `T-${String(n).padStart(4, "0")}` : "");
-const TEST_PROJECT_RE = /\b(uat|test)\b/i;
 
 type Person = { id: string; name: string; is_active: boolean; job_title: string | null; reports_to: string | null };
 type Project = MetricProject & { name: string; project_number?: number | null; created_in?: string | null };
@@ -74,9 +66,6 @@ type ExtReq = { id: string; task_id: string | null; requested_by: string | null;
 type Rebaseline = { task_id: string; prev_due: string | null; new_due: string | null; was_overdue: boolean; applied_at: string };
 type WorkType = { id: string; name: string };
 
-type Bucket = "early" | "on_time" | "late" | "logged_late";
-type Baseline = "current" | "original";
-
 type Done = {
   task: Task;
   project: Project | undefined;
@@ -95,9 +84,6 @@ const BAR = { early: "#1e8a5f", on_time: "#8cc63f", late: "#c1443c", logged_late
 
 function d10(s: string | null | undefined) {
   return s ? s.slice(0, 10) : "";
-}
-function rateTone(r: number) {
-  return r >= ON_TIME_TARGET ? "success" : r >= WATCH_FROM ? "warning" : "danger";
 }
 function downloadCsv(csv: string, filename: string) {
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
@@ -209,24 +195,11 @@ export default function TimelinessView() {
   }, [rebases]);
 
   function classify(t: Task): Done | null {
-    const doneOn = d10(actualCompletionDateOf(t));
-    if (!doneOn || doneOn < from || doneOn > to) return null;
     const project = projectById.get(t.project_id);
-    if (project?.created_in === "Notion" && doneOn < TEMPO_START) return null;
+    const c = classifyCompletion(t, project?.created_in, baseline, from, to, holidaySet);
+    if (!c) return null;
     const rb = rebaseByTask.get(t.id) ?? [];
-    const loggedLate = t.completion_timing === "logged_late" || t.late_log_kind === "logged_late";
-    const dueUsed = baseline === "current" ? d10(t.current_due_date) : d10(t.committed_due_date ?? t.original_due_date ?? t.current_due_date);
-    let bucket: Bucket;
-    if (loggedLate) bucket = "logged_late";
-    // The stamp is set at the moment of completion. When an extension that was
-    // still waiting got approved afterwards, the task met its approved date, so
-    // a "late" stamp gives way to the dates.
-    else if (baseline === "current" && t.completion_timing && !(t.completion_timing === "late" && dueUsed && doneOn <= dueUsed)) {
-      bucket = t.completion_timing === "early" ? "early" : t.completion_timing === "late" ? "late" : "on_time";
-    } else if (!dueUsed) bucket = "on_time";
-    else bucket = doneOn < dueUsed ? "early" : doneOn > dueUsed ? "late" : "on_time";
-    const daysLate = bucket === "late" && dueUsed ? Math.max(0, workingDayDelta(dueUsed, doneOn, holidaySet)) : 0;
-    return { task: t, project, doneOn, dueUsed, bucket, daysLate, extCount: extByTask.get(t.id) ?? 0, rebaselined: rb.length > 0, lateBefore: rb.find((x) => x.was_overdue) ?? null };
+    return { task: t, project, ...c, extCount: extByTask.get(t.id) ?? 0, rebaselined: rb.length > 0, lateBefore: rb.find((x) => x.was_overdue) ?? null };
   }
 
   const rows = useMemo(() => {
