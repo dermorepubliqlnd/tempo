@@ -372,12 +372,15 @@ export function summarize(rows: WorkloadRow[], period: Period): WorkloadSummary 
   const ongoing = [...ids.values()].filter(Boolean).length;
   const n = (l: WorkloadRow[]) => names(l.map(first));
   const spike = spikes.length ? ` ${n(spikes)} went over 100% in at least one month.` : "";
-  const low = busy.length ? ` ${busy.length > 3 ? `${busy.length} people` : n(busy)} ${busy.length === 1 ? "has" : "have"} little planned but logged ${busy.length === 1 ? `${busy[0].loggedPct}%` : `at least ${Math.min(...busy.map((r) => r.loggedPct ?? 0))}%`} of ${busy.length === 1 ? "the" : "their"} available hours, so much of their work isn't planned in Tempo.` : "";
+  const past = !period.open;
+  const be = (l: WorkloadRow[]) => (past ? (l.length === 1 ? "was" : "were") : l.length === 1 ? "is" : "are");
+  const have = (l: WorkloadRow[]) => (past ? "had" : l.length === 1 ? "has" : "have");
+  const roomy = room.length ? ` ${n(room)} ${have(room)} ${past ? "room for more work" : "room to take on work"}.` : "";
+  const low = busy.length ? ` ${busy.length > 3 ? `${busy.length} people` : n(busy)} ${have(busy)} little planned but logged ${busy.length === 1 ? `${busy[0].loggedPct}%` : `at least ${Math.min(...busy.map((r) => r.loggedPct ?? 0))}%`} of ${busy.length === 1 ? "the" : "their"} available hours, so much of their work ${past ? "wasn't" : "isn't"} planned in Tempo.` : "";
   const takeaway = !rows.length ? "No team members match these filters."
-    : over.length ? `${n(over)} ${over.length === 1 ? "is" : "are"} over capacity in ${period.label}, while the team overall is at ${util}%.${room.length ? ` ${n(room)} ${room.length === 1 ? "has" : "have"} room to take on work.` : ""}${low}${spike}`
-    : `Nobody is over capacity in ${period.label}. The team is at ${util}%.${room.length ? ` ${n(room)} ${room.length === 1 ? "has" : "have"} room to take on work.` : ""}${low}${spike}`;
+    : `${over.length ? `${n(over)} ${be(over)} over capacity in ${period.label}, while the team overall ${past ? "was" : "is"} at ${util}%.` : `Nobody ${past ? "was" : "is"} over capacity in ${period.label}. The team ${past ? "was" : "is"} at ${util}%.`}${roomy}${low}${spike}`;
   return {
-    takeaway, headline: over.length ? `${over.length} of ${rows.length} team members ${over.length === 1 ? "is" : "are"} over capacity; team at ${util}%` : `Nobody is over planned capacity; team planned at ${util}%`,
+    takeaway, headline: over.length ? `${over.length} of ${rows.length} team members ${be(over)} over capacity; team at ${util}%` : `Nobody ${past ? "was" : "is"} over planned capacity; team planned at ${util}%`,
     projects: ids.size - ongoing, ongoing, planned, cap, util, over, room, spikes, busy, free: rows.reduce((s, r) => s + Math.max(0, r.cap - r.planned), 0),
     scored: rows.reduce((s, r) => s + r.scored, 0), onTime: rows.reduce((s, r) => s + r.onTime, 0),
   };

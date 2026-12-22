@@ -121,7 +121,7 @@ export default function TeamWorkloadReport() {
           <strong>{period.label}</strong>
           <button type="button" disabled={at === list.length - 1} onClick={() => setKey(list[at + 1].key)} aria-label="Next period"><ChevronRight size={16} /></button>
         </div>
-        <span className="tw-muted">{period.open ? `In progress · hours logged through ${formatDate(today)}` : "Complete"}{period.partial ? ` · from ${monthShort(period.months[0])}, when Tempo tracking started` : ""}</span>
+        <span className="tw-muted">{period.open ? `In progress · hours logged through ${formatDate(today)}` : "Complete"}{period.partial ? ` · from ${monthShort(period.months[0])}, when Tempo tracking started` : ""}{period.months[0] === data.start.slice(0, 7) ? " · first month of time tracking, so logged hours may be incomplete" : ""}</span>
         <div style={{ flex: 1 }} />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search team member" aria-label="Search team member" />
         <select value={role} onChange={(e) => setRole(e.target.value)} aria-label="Role">
@@ -147,7 +147,7 @@ export default function TeamWorkloadReport() {
         <Card k="Projects carried" v={String(s.projects + s.ongoing)} s={`${s.projects} project${s.projects === 1 ? "" : "s"} + ${s.ongoing} ongoing`} tip="Started projects the team owned or worked on in this period. Each project counts once, even if several people share it." />
         <Card k="Team planned utilization" v={`${s.util}%`} s={`${h0(s.planned)}h of ${h0(s.cap)}h available`} color={tierFg(s.util)} tip="Planned hours ÷ available hours, the same calculation as the Utilization page (committed work)." />
         <Card k="Over capacity" v={`${s.over.length} of ${shown.length}`} s={s.over.length ? names(s.over.map(first)) : s.spikes.length ? `Monthly peak: ${names(s.spikes.map(first))}` : "Nobody above 100%"} color={s.over.length ? TIER_FG.overloaded : undefined} tip="People whose planned hours are above their available hours for the whole period." />
-        <Card k="Hours not planned" v={`${h0(s.free)}h`} s={s.room.length ? `Has room: ${names(s.room.slice(0, 3).map(first))}` : s.busy.length ? "Mostly used by work not planned in Tempo" : "Nobody below 60%"} tip="Available hours with nothing planned, across everyone below 100%. Not the same as free time: sessions, meetings and admin are often logged without a plan. Has room = both planned and logged hours below 60%." />
+        <Card k="Hours not planned" v={`${h0(s.free)}h`} s={s.room.length ? `${period.open ? "Has" : "Had"} room: ${names(s.room.slice(0, 3).map(first))}` : s.busy.length ? "Mostly used by work not planned in Tempo" : "Nobody below 60%"} tip="Available hours with nothing planned, across everyone below 100%. Not the same as free time: sessions, meetings and admin are often logged without a plan. Has room = both planned and logged hours below 60%." />
       </div>
 
       <div className="tw-wrap">
@@ -227,7 +227,7 @@ function Drawer({ r, period, onClose }: { r: WorkloadRow; period: Period; onClos
       <aside role="dialog" aria-modal="true" aria-label={`Workload details for ${r.person.name}`}>
         <header><div><h2>{r.person.name}</h2><div className="tw-muted">{r.role} · {period.label}</div></div><button type="button" onClick={onClose} aria-label="Close" autoFocus><X size={18} /></button></header>
         <div className="tw-body">
-          <div className="tw-gap" style={{ borderLeftColor: barColor(r.util) }}><b>{r.util}% planned · {tierOf(r.util).label}</b><br />{h0(r.planned)}h planned against {h0(r.cap)}h available: {diff > 0 ? `${h0(diff)}h over capacity.` : diff < 0 ? `${h0(-diff)}h not planned.` : "exactly full."}{r.busyUnplanned && <><br />But {r.loggedPct}% of available hours so far were logged, so this is work that isn't planned in Tempo, not free time.</>}</div>
+          <div className="tw-gap" style={{ borderLeftColor: barColor(r.util) }}><b>{r.util}% planned · {tierOf(r.util).label}</b><br />{h0(r.planned)}h planned against {h0(r.cap)}h available: {diff > 0 ? `${h0(diff)}h over capacity.` : diff < 0 ? `${h0(-diff)}h not planned.` : "exactly full."}{r.busyUnplanned && <><br />But {r.loggedPct}% of available hours{period.open ? " so far" : ""} were logged, so this is work not planned in Tempo rather than free time.</>}</div>
 
           <h3>Projects behind the load</h3>
           {r.lines.length ? (
