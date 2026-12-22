@@ -2,7 +2,7 @@
 -- projects.notion_hours is NOT a time entry: productivity, utilization and timeliness never read it.
 -- Only 11 Notion projects had any hours. 8 are filled here (6 history, 2 paused). The other 3
 -- (P-0002, P-0003, P-0019) are tracked in Tempo with their own time logs, so they're left alone.
--- Safe while live. NOT RUN YET: needs Sandra's "go".
+-- Safe while live. RUN on live 2026-12-22 (Sandra: "push to live").
 begin;
 set local lock_timeout = '5s';
 alter table public.projects add column if not exists notion_hours numeric;
