@@ -39,7 +39,7 @@ import { fetchStagePhaseRules, type StagePhaseRules } from "../components/StageP
 import { PROJECT_STAGES, PROJECT_STAGE_TONES, PROJECT_STAGE_HINTS, projectStageOf, normalizeStageFilter } from "../lib/projectStage";
 import NotesSidebar from "../components/NotesSidebar";
 import { useConfirm, type AlertOptions } from "../lib/useConfirm";
-import { CREATED_IN_OPTIONS, createdInOf, isUnplannedPaused, projectCode, projectNumberSort } from "../lib/notionHistory";
+import { CREATED_IN_OPTIONS, createdInOf, historyProgress, HISTORY_HEALTH_HINT, isUnplannedPaused, projectCode, projectNumberSort } from "../lib/notionHistory";
 import { useAutoApprovalsOn } from "../lib/autoApprovals";
 import { loadRoutingData, routeApproval, type RoutingData } from "../lib/approvalRouting";
 import { friendlyError } from "../lib/prompts";
@@ -279,6 +279,7 @@ export interface ProjectRow {
   supported_by?: string[] | null;
   notion_url?: string | null;
   notion_task_count?: number | null;
+  notion_hours?: number | null;
 }
 
 // phase198 (#24): shown when a past date is saved on a task that isn't Done.
@@ -866,8 +867,8 @@ export function healthOf(
 ): { label: string; tone: "success" | "warning" | "danger" | "neutral" | "purple" | "slate" | "gold" } {
   const status = projectStatusOf(p);
   if (status === "Cancelled") return { label: status, tone: "neutral" };
-  // phase245: history from Notion is never judged on time / late.
-  if (status === "Completed" && p.history_only) return { label: "Completed", tone: "neutral" };
+  // phase246 (Sandra): Notion history gets the same on time / late outcome, from
+  // its Notion dates; with no dates it stays a plain "Completed".
   if (status === "Completed") {
     const parentIds = new Set(allTasks.filter((t) => t.parent_task_id).map((t) => t.parent_task_id as string));
     const hasOpen = allTasks.some(
@@ -968,6 +969,10 @@ const TASK_COMPLETION_FACTOR: Record<string, number> = {
   Done: 1,
 };
 
+/** phase246: Actual Progress for a project row (Notion history has no tasks to count). */
+export function progressOfProject(p: ProjectRow, allTasks: TaskRow[]): number | null {
+  return p.history_only ? historyProgress(p) : actualProgress(p.id, allTasks);
+}
 export function actualProgress(projectId: string, allTasks: TaskRow[]): number | null {
   // Bugfix (2026-08-31, P1). This used to weight each task by
   // TASK_EFFORT_POINTS[t.effort]. That map deliberately has no "Very Heavy"
@@ -3653,7 +3658,7 @@ export default function Projects() {
         maxWidth: 150,
         render: (p) => {
           const h = healthOf(p, tasks, holidayDates);
-          return <span className={`status-pill ${h.tone}`}>{h.label}</span>;
+          return <span className={`status-pill ${h.tone}`} title={p.history_only && h.label.startsWith("Completed ") ? HISTORY_HEALTH_HINT : undefined}>{h.label}</span>;
         },
       },
       {
@@ -3676,7 +3681,7 @@ export default function Projects() {
         defaultWidth: 170,
         minWidth: 120,
         render: (p) => {
-          const percent = actualProgress(p.id, tasks);
+          const percent = progressOfProject(p, tasks);
           const band = progressBand(percent);
           return <ProgressCell percent={percent} tone={band.tone} display={projectViews.activeView.progressDisplay ?? "bar"} />;
         },
@@ -3698,13 +3703,24 @@ export default function Projects() {
         maxWidth: 130,
         render: (p) => {
           const total = projectSpentHoursTotal(p.id, tasks, timeEntries, deletedSpentHours);
+          // phase246: hours from Notion are shown, never counted in productivity.
+          const notion = Number(p.notion_hours ?? 0);
+          if (p.history_only || (notion > 0 && total === 0)) {
+            return notion > 0 ? (
+              <span title="Logged in Notion. For reference only: not counted in productivity or utilization." style={{ fontVariantNumeric: "tabular-nums", color: "var(--text-secondary)" }}>
+                {formatHours(notion)} <span style={{ fontSize: 10.5, color: "var(--muted)" }}>Notion</span>
+              </span>
+            ) : (
+              <span title="No hours were recorded in Notion" style={{ color: "var(--muted)" }}>—</span>
+            );
+          }
           return (
             <span
               onClick={(e) => {
                 e.stopPropagation();
                 navigate(`/time-tracking?project=${p.id}`);
               }}
-              title="View time log entries for this project"
+              title={notion > 0 ? `View time log entries for this project. Another ${formatHours(notion)} hours were logged in Notion and aren't counted here.` : "View time log entries for this project"}
               style={{ fontVariantNumeric: "tabular-nums", color: "var(--accent)", cursor: "pointer" }}
             >
               {formatHours(total)}
@@ -4053,9 +4069,9 @@ export default function Projects() {
       case "project_type": return !p.project_type_id;
       case "effort_level": return !p.effort_level;
       case "estimated_hours": return !projectEstimatedHoursTotal(p.id, tasks);
-      case "time_spent_hours": return !projectSpentHoursTotal(p.id, tasks, timeEntries, deletedSpentHours);
+      case "time_spent_hours": return !projectSpentHoursTotal(p.id, tasks, timeEntries, deletedSpentHours) && !p.notion_hours;
       case "days_extended": return !p.original_due_date || !p.end_date || p.end_date.slice(0, 10) <= p.original_due_date.slice(0, 10);
-      case "actual_progress": return actualProgress(p.id, tasks) === null;
+      case "actual_progress": return progressOfProject(p, tasks) === null;
       default: return false;
     }
   }
@@ -4452,9 +4468,9 @@ export default function Projects() {
     { key: "my_next_due", label: "My Next Task Due", getValue: (p) => { const d = myStatsByProject.get(p.id)?.nextDue; return d ? new Date(d).getTime() : null; } },
     { key: "my_hours", label: "My Hours", getValue: (p) => (myStatsByProject.get(p.id)?.hasTasks ? myStatsByProject.get(p.id)!.spent : null) },
     { key: "health", label: "Health", getValue: (p) => healthRank(healthOf(p, tasks, holidayDates).label) },
-    { key: "actual_progress", label: "Actual Progress", getValue: (p) => actualProgress(p.id, tasks) ?? -1 },
+    { key: "actual_progress", label: "Actual Progress", getValue: (p) => progressOfProject(p, tasks) ?? -1 },
     { key: "estimated_hours", label: "Estimated Hours", getValue: (p) => projectEstimatedHoursTotal(p.id, tasks) ?? -1 },
-    { key: "time_spent_hours", label: "Logged hrs", getValue: (p) => projectSpentHoursTotal(p.id, tasks, timeEntries, deletedSpentHours) },
+    { key: "time_spent_hours", label: "Logged hrs", getValue: (p) => projectSpentHoursTotal(p.id, tasks, timeEntries, deletedSpentHours) || Number(p.notion_hours ?? 0) },
     {
       key: "hours_variance",
       label: "Hrs Variance",
@@ -7054,7 +7070,7 @@ export default function Projects() {
                   ]}
                 />
               )}
-              getProgress={(p) => actualProgress(p.id, tasks)}
+              getProgress={(p) => progressOfProject(p, tasks)}
               getGroup={projectTimelineGroupOption ? (p) => projectTimelineGroupOption.getGroup(p) : undefined}
               getGroupTone={projectTimelineGroupOption?.getTone}
               hiddenGroups={projectViews.activeView.hiddenGroups}

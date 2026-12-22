@@ -8,6 +8,9 @@ export interface NotionFields {
   supported_by?: string[] | null;
   notion_url?: string | null;
   notion_task_count?: number | null;
+  /** phase246: hours typed in Notion. Shown for reference only: these are not
+   * time entries, so productivity, utilization and timeliness never see them. */
+  notion_hours?: number | null;
 }
 
 export const CREATED_IN_OPTIONS = ["Tempo", "Notion"] as const;
@@ -24,3 +27,9 @@ export const projectNumberSort = (n: number | null | undefined): number => (n ==
 /** Paused import that was never planned in Tempo: Resume -> Draft. */
 export const isUnplannedPaused = (p: { status?: string | null; wbs_status?: string | null }): boolean =>
   p.status === "Paused" && (!p.wbs_status || p.wbs_status === "draft");
+
+/** History has no tasks: a finished project is 100%, a cancelled one has no progress to show. */
+export const historyProgress = (p: NotionFields & { status?: string | null }): number | null => (p.status === "Completed" ? 100 : null);
+
+export const HISTORY_HEALTH_HINT =
+  "Based on the last completion date and the latest due date in Notion. Notion due dates include extensions, so earlier delays may not show.";
