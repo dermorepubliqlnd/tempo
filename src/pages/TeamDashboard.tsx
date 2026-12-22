@@ -1014,6 +1014,7 @@ export default function TeamDashboard() {
   const completedIn = (a: string, b: string) => scopedProjects.filter((p) => { if (statusOf(p) !== "Completed") return false; const c = completionDateOf(p); return c >= a && c <= b; }).length;
   const periodTag = period === "ytd" ? "YTD" : range.label;
   const t = portfolio.total;
+  const fromNotion = [...portfolio.completed, ...portfolio.active, ...portfolio.notStarted, ...portfolio.paused].filter((p) => p.created_in === "Notion").length;
   const opInTotal = [...portfolio.completed, ...portfolio.active, ...portfolio.notStarted, ...portfolio.paused].filter((p) => p.is_operational).length;
 
   return (
@@ -1088,6 +1089,15 @@ export default function TeamDashboard() {
               <TrendLineChart buckets={movement.buckets} series={movement.series} />
             </div>
             </div>
+            {/* phase245 (Sandra 2026-12-22): say so when Notion history is in these counts. */}
+            {fromNotion > 0 && (
+              <div style={{ display: "flex", alignItems: "flex-start", gap: 7, marginTop: 12, fontSize: 11.5, lineHeight: 1.5, color: "var(--text-secondary)" }}>
+                <Info size={14} style={{ flexShrink: 0, marginTop: 2, color: "var(--muted)" }} />
+                <span>
+                  <strong>Data note:</strong> {fromNotion} of these {t} projects {fromNotion === 1 ? "was" : "were"} migrated from the old Notion tracker, so totals may differ from earlier reports. Some of their dates and owners were incomplete in Notion, and their hours weren't migrated.
+                </span>
+              </div>
+            )}
           </section>
 
           <section className="exec-section">

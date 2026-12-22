@@ -1,5 +1,7 @@
 import { projectStageOf, PROJECT_STAGE_TONES, PROJECT_STAGE_HINTS } from "../lib/projectStage";
 import OwnershipCard from "../components/OwnershipCard";
+import NotionHistoryPanel from "../components/NotionHistoryPanel";
+import { projectCode as codeOf } from "../lib/notionHistory";
 import { OWNER_TRANSFER_ENABLED } from "../lib/ownerTransfer";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -256,7 +258,7 @@ export default function ProjectOverview() {
   }
 
   const displayStatus = projectStatusOf(project);
-  const projectCode = `P-${String(project.project_number ?? "").padStart(4, "0")}`;
+  const projectCode = codeOf(project.project_number);
 
   const scheduleStartMs = baselineStart ? parseLocalDate(baselineStart).getTime() : null;
   const baselineEndMs = baselineEnd ? parseLocalDate(baselineEnd).getTime() : null;
@@ -303,12 +305,12 @@ export default function ProjectOverview() {
         <Link to={`/projects/${project.id}`} style={{ padding: "9px 2px", borderBottom: "2px solid var(--accent)", color: "var(--accent)", fontSize: 12.5, fontWeight: 700, textDecoration: "none" }}>
           Overview
         </Link>
-        <Link to={`/projects/${project.id}/wbs`} style={{ padding: "9px 2px", color: "var(--text-secondary)", fontSize: 12.5, fontWeight: 600, textDecoration: "none" }}>
+        {!project.history_only && <Link to={`/projects/${project.id}/wbs`} style={{ padding: "9px 2px", color: "var(--text-secondary)", fontSize: 12.5, fontWeight: 600, textDecoration: "none" }}>
           WBS
-        </Link>
-        <Link to={`/projects/${project.id}/wbs?view=timeline`} style={{ padding: "9px 2px", color: "var(--text-secondary)", fontSize: 12.5, fontWeight: 600, textDecoration: "none" }}>
+        </Link>}
+        {!project.history_only && <Link to={`/projects/${project.id}/wbs?view=timeline`} style={{ padding: "9px 2px", color: "var(--text-secondary)", fontSize: 12.5, fontWeight: 600, textDecoration: "none" }}>
           Timeline
-        </Link>
+        </Link>}
         <button
           type="button"
           onClick={() => setNotesOpen(true)}
@@ -329,6 +331,7 @@ export default function ProjectOverview() {
         />
       )}
 
+      {project.history_only ? <NotionHistoryPanel project={project} ownerName={owner?.name ?? null} /> : <>
       <div style={{ ...cardStyle(), display: "grid", gridTemplateColumns: "minmax(0,1.6fr) minmax(220px,.75fr) minmax(220px,.75fr)", gap: 0, padding: 0, overflow: "hidden", marginBottom: 12 }}>
         <div style={{ padding: 16, display: "flex", alignItems: "center", gap: 14 }}>
           <div style={{ width: 54, height: 54, borderRadius: 12, background: "var(--hover-bg)", display: "grid", placeItems: "center", color: "var(--accent)" }}>
@@ -672,6 +675,7 @@ export default function ProjectOverview() {
 
 
       </div>
+      </>}
     </div>
   );
 }

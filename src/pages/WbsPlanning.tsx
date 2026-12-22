@@ -8,7 +8,7 @@ import Modal from "../components/Modal";
 import { useProjectStartDatePrompt } from "../components/ProjectStartDatePrompt";
 import { useState, useEffect, useCallback, useRef, Fragment, Children, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { useNavigate, useParams, useLocation, Link } from "react-router-dom";
+import { Navigate, useNavigate, useParams, useLocation, Link } from "react-router-dom";
 import { PauseReviewBanner } from "../components/PauseProjectModals";
 import { ArrowLeft, Plus, ChevronLeft, ChevronRight, ChevronDown, Info, AlertTriangle, Link2, Trash2, GripVertical, RefreshCw, Clock, ListPlus, TrendingUp, TrendingDown, Calendar, User, Circle, CheckCircle2, XCircle, Pin, MoreHorizontal, Copy, ArrowUp, ArrowDown, CornerDownRight, Undo2, MessageCircle, Search, X as XIcon } from "lucide-react";
 import { supabase } from "../lib/supabaseClient";
@@ -4496,6 +4496,8 @@ export default function WbsPlanning() {
 
   if (loading) return <div style={{ padding: 14, color: "var(--muted)", fontSize: 12.5 }}>Loading…</div>;
   if (!project) return <div style={{ padding: 14, color: "var(--muted)", fontSize: 12.5 }}>Project not found.</div>;
+  // phase245: Notion history has no WBS (N- numbers are stored as negatives).
+  if (project.project_number < 0) return <Navigate to={`/projects/${project.id}`} replace />;
 
   // Computed once here (rather than re-called with the same args at every
   // banner/JSX read site below) -- see wbsStatusMetaFor's own doc comment

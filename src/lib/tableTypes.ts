@@ -231,6 +231,8 @@ export interface TableView {
   // comes from visible Filters. These extra filters replace the old
   // projectScope/taskScope (kept below only to migrate saved views).
   filterMyRole?: ("owner" | "contributor")[];
+  /** phase245: where the project was created. */
+  filterCreatedIn?: ("Tempo" | "Notion")[];
   filterProjectOwnerIds?: string[];
   /** at_risk = overdue / due soon / unassigned; project_open = project not Closed or Cancelled (2026-10-20). */
   filterFlags?: ("at_risk" | "action_needed" | "waiting" | "needs_dependency" | "project_open")[];
