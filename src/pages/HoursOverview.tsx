@@ -45,6 +45,7 @@ import {
   type UtilTaskRow,
 } from "../lib/dailyAllocation";
 import UtilPersonFilterButton from "../components/UtilPersonFilterButton";
+import TimelinessView from "../components/TimelinessView";
 import MultiSelectFilter from "../components/MultiSelectFilter";
 
 // Scoped vs Logged (2026-08-25, consolidated same day). Originally shipped
@@ -210,7 +211,7 @@ export default function HoursOverview() {
   // there, actively mislabelling real work.
   const [allPeople, setAllPeople] = useState<PersonRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [view, setView] = useState<"grid" | "task">("grid");
+  const [view, setView] = useState<"grid" | "task" | "timeliness">(() => (searchParams.get("view") === "timeliness" ? "timeliness" : "grid"));
   const [expanded, setExpanded] = useState<string[]>([]);
 
   // 2026-09-03 (Sandra: default to the current month, with date filters
@@ -863,9 +864,27 @@ export default function HoursOverview() {
         >
           Per task
         </button>
+        {/* 2026-11-20 (Sandra): per-person task timeliness. See components/TimelinessView.tsx. */}
+        <button
+          onClick={() => setView("timeliness")}
+          style={{
+            padding: "6px 14px",
+            fontSize: 12,
+            fontWeight: 600,
+            border: "1px solid var(--border)",
+            borderRadius: "var(--radius-sm)",
+            background: view === "timeliness" ? "var(--navy)" : "var(--surface)",
+            color: view === "timeliness" ? "#fff" : "var(--text-secondary)",
+            cursor: "pointer",
+          }}
+        >
+          Timeliness
+        </button>
       </div>
 
-      {view === "grid" ? (
+      {view === "timeliness" ? (
+        <TimelinessView />
+      ) : view === "grid" ? (
         <>
           <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10, flexWrap: "wrap" }}>
             {/* 2026-09-03 (Sandra: default to the current month, with date
