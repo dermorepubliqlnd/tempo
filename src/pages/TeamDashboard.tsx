@@ -1094,7 +1094,7 @@ export default function TeamDashboard() {
               <div style={{ display: "flex", alignItems: "flex-start", gap: 7, marginTop: 12, fontSize: 11.5, lineHeight: 1.5, color: "var(--text-secondary)" }}>
                 <Info size={14} style={{ flexShrink: 0, marginTop: 2, color: "var(--muted)" }} />
                 <span>
-                  <strong>Data note:</strong> {fromNotion} of these {t} projects {fromNotion === 1 ? "was" : "were"} migrated from the old Notion tracker, so totals may differ from earlier reports. Some of their dates and owners were incomplete in Notion, and their hours weren't migrated.
+                  <strong>Data note:</strong> {fromNotion} of these {t} projects {fromNotion === 1 ? "was" : "were"} migrated from the old Notion tracker, so totals may differ from earlier reports. Some of their dates and owners were incomplete in Notion, and any hours logged there aren't counted here.
                 </span>
               </div>
             )}

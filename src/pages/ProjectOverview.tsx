@@ -331,7 +331,7 @@ export default function ProjectOverview() {
         />
       )}
 
-      {project.history_only ? <NotionHistoryPanel project={project} ownerName={owner?.name ?? null} /> : <>
+      {project.history_only ? <NotionHistoryPanel project={project} ownerName={owner?.name ?? null} health={health} /> : <>
       <div style={{ ...cardStyle(), display: "grid", gridTemplateColumns: "minmax(0,1.6fr) minmax(220px,.75fr) minmax(220px,.75fr)", gap: 0, padding: 0, overflow: "hidden", marginBottom: 12 }}>
         <div style={{ padding: 16, display: "flex", alignItems: "center", gap: 14 }}>
           <div style={{ width: 54, height: 54, borderRadius: 12, background: "var(--hover-bg)", display: "grid", placeItems: "center", color: "var(--accent)" }}>
