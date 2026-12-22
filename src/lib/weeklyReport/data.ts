@@ -16,6 +16,7 @@ import { toISO, parseLocalDate, addDays, isWorkingDay, buildHolidaySet, workingD
 import { createAllocationEngine, dailyCapacityHours, expectedHoursForDay, type UtilTaskRow, type UtilProjectRow } from "../dailyAllocation";
 import { healthOf, actualProgress, forecastEndOf, type ProjectRow, type TaskRow } from "../../pages/Projects";
 import { fmtMD } from "./format";
+import { projectCode } from "../notionHistory";
 import { projectStatus, isActiveProject, isOverdueProject, isStartedProject, portfolioInPeriod } from "../metrics";
 
 // ------------------------------------------------------------------ types
@@ -520,6 +521,7 @@ export async function loadWeeklyReport(monday: string): Promise<WeeklyReportData
   // so an open project planned to start after that Friday isn't counted.
   const pfYtd = portfolioInPeriod(live, ytdStart, ytdEnd);
   const yCompleted = pfYtd.completed.length;
+  const ytdFromNotion = [...pfYtd.completed, ...pfYtd.active, ...pfYtd.notStarted, ...pfYtd.paused].filter((p) => (p as ProjectRow).created_in === "Notion").length;
   // Active = exactly the projects on the Active Projects / Health slides
   // (activeP / activeAll), even one whose start date is later this week.
   const yOpActive = activeAll.length - activeP.length;
@@ -598,13 +600,13 @@ export async function loadWeeklyReport(monday: string): Promise<WeeklyReportData
   const h1 = (n: number) => `${round1(n)}h`;
   const bl = (items: string[], empty = "None.") => (items.length ? items.map((x) => `- ${x}`).join("\n") : `- ${empty}`);
   const cap = (items: string[], max: number) => (items.length > max ? [...items.slice(0, max), `…and ${items.length - max} more (see Tempo)`] : items);
-  const projLabel = (p: P) => `${p.name} (P-${String(p.project_number).padStart(4, "0")}, ${typeOf(p)} · ${planOf(p)}, owner ${who(p.owner_id)})`;
+  const projLabel = (p: P) => `${p.name} (${projectCode(p.project_number)}, ${typeOf(p)} · ${planOf(p)}, owner ${who(p.owner_id)})`;
   const pauseWhy = (p: P) => [p.pause_category, p.pause_reason].filter((x) => x && String(x).trim()).join(" — ") || "no reason recorded";
 
   // Delivery
   const completedNotes = completedProjects.map((p) => {
     const done = completionDateOf(p), end = d10(p.end_date);
-    return `${projLabel(p)} — completed ${md(done)}${end ? (done <= end ? " (on time)" : ` (late vs End Date ${md(end)})`) : ""}`;
+    return `${projLabel(p)} — completed ${md(done)}${end && !(p as ProjectRow).history_only ? (done <= end ? " (on time)" : ` (late vs End Date ${md(end)})`) : ""}`;
   });
   const lateTasks = doneTasks.filter((t) => t.current_due_date && d10(t.actual_completion_date) > d10(t.current_due_date));
   const byProj = new Map<string, number>();
@@ -762,7 +764,7 @@ export async function loadWeeklyReport(monday: string): Promise<WeeklyReportData
       `All paused projects (${pausedNowP.length}):`, bl(pausedNotes(pausedNowP)),
     ].join("\n"),
     portfolio: [
-      `Total since ${md(ytdStart)} (Tempo data starts Aug 2026) = projects completed ${md(ytdStart)} – ${md(ytdEnd)} + projects open today (Cancelled excluded). All counts are as of ${md(ytdEnd)}, the same moment as the Health and Active Projects slides.`,
+      `Total since ${md(ytdStart)} (Tempo data starts Aug 2026) = projects completed ${md(ytdStart)} – ${md(ytdEnd)} + projects open today (Cancelled excluded). All counts are as of ${md(ytdEnd)}, the same moment as the Health and Active Projects slides.${ytdFromNotion ? ` ${ytdFromNotion} of these projects came from the old Notion tracker, so totals may differ from earlier reports.` : ""}`,
       `Total ${yCompleted + yActive + yOpActive + yOther} = ${yCompleted} completed + ${yActive} active projects + ${yOpActive} Training Delivery + ${yOther} not started or paused.`,
       `Active projects (${yActive}) = In Progress project work as of ${md(todayIso)} — the same ${yActive} on the Health donut:`, bl(activeP.map((p) => `${p.name} (owner ${who(p.owner_id)})`)),
       `${opLabel} (${yOpActive}) = ongoing projects kept open while work comes in (Training Delivery sessions${opLabel === "Ongoing" ? " and ongoing containers such as revision buckets" : ""}); health is always "Ongoing":`, bl(opActive.map((p) => p.name)),
@@ -847,7 +849,7 @@ export async function loadWeeklyReport(monday: string): Promise<WeeklyReportData
     generatedOn: todayIso, week, thisWeek, nextWeek, training, notes, ytd,
     glance: {
       completedProjects: completedProjects.map((p) => p.name),
-      completedDetail: completedProjects.map((p) => ({ name: p.name, date: completionDateOf(p), onTime: p.end_date ? completionDateOf(p) <= d10(p.end_date) : null })),
+      completedDetail: completedProjects.map((p) => ({ name: p.name, date: completionDateOf(p), onTime: p.end_date && !(p as ProjectRow).history_only ? completionDateOf(p) <= d10(p.end_date) : null })),
       tasksDone: doneTasks.length, tasksOnTime,
       logged, expected, nonProject, doneLogged, doneEst, utilPct: expected > 0 ? logged / expected : 0,
       starting: startingP.length, awaitingStart: awaitingStartP.length, intake: intakeP.length, pausedInWeek, pausedNow: pausedNowP.length,

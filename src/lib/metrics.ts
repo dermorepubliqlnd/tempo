@@ -66,7 +66,8 @@ export const LOGGED_VS_EXPECTED_LABEL = "Logged vs expected";
 /** Display status: a Draft WBS is Not Started; a closed WBS is Completed
  * (unless Cancelled), whatever legacy data left in Status. */
 export function projectStatus(p: MetricProject): string {
-  if (p.wbs_status === "draft") return "Not Started";
+  // phase245: a paused Notion import is still Draft underneath, but it IS paused.
+  if (p.wbs_status === "draft") return p.status === "Paused" ? "Paused" : "Not Started";
   if (p.wbs_status === "closed" && p.status !== "Cancelled") return "Completed";
   return p.status ?? "Not Started";
 }

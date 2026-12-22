@@ -39,6 +39,7 @@ import { fetchStagePhaseRules, type StagePhaseRules } from "../components/StageP
 import { PROJECT_STAGES, PROJECT_STAGE_TONES, PROJECT_STAGE_HINTS, projectStageOf, normalizeStageFilter } from "../lib/projectStage";
 import NotesSidebar from "../components/NotesSidebar";
 import { useConfirm, type AlertOptions } from "../lib/useConfirm";
+import { CREATED_IN_OPTIONS, createdInOf, isUnplannedPaused, projectCode, projectNumberSort } from "../lib/notionHistory";
 import { useAutoApprovalsOn } from "../lib/autoApprovals";
 import { loadRoutingData, routeApproval, type RoutingData } from "../lib/approvalRouting";
 import { friendlyError } from "../lib/prompts";
@@ -272,6 +273,12 @@ export interface ProjectRow {
   // phase175: end date in force when Start Project was approved (never moves).
   committed_end_date?: string | null;
   committed_end_source?: string | null;
+  // phase245: Notion history import (lib/notionHistory.ts).
+  created_in?: "Tempo" | "Notion" | null;
+  history_only?: boolean | null;
+  supported_by?: string[] | null;
+  notion_url?: string | null;
+  notion_task_count?: number | null;
 }
 
 // phase198 (#24): shown when a past date is saved on a task that isn't Done.
@@ -414,7 +421,7 @@ function CategoryIcon({ iconName, tone, size = 13 }: { iconName?: string; tone?:
   return <Icon size={size} color={color} style={{ flexShrink: 0 }} />;
 }
 
-const PROJECT_COLUMN_ORDER = ["project_number", "name", "status", "health", "phase", "end_date", "actual_progress", "priority", "estimated_hours", "time_spent_hours", "hours_variance", "created_at", "owner", "category", "planning_type", "project_type", "source", "start_date", "closed_at", "hours_variance_pct", "days_extended", "committed_end_date", "committed_slip", "effort_level", "baseline_approved_by", "baseline_approved_at", "my_open_tasks", "my_next_due", "my_hours"];
+const PROJECT_COLUMN_ORDER = ["project_number", "name", "status", "health", "phase", "end_date", "actual_progress", "priority", "estimated_hours", "time_spent_hours", "hours_variance", "created_at", "owner", "category", "planning_type", "project_type", "source", "start_date", "closed_at", "hours_variance_pct", "days_extended", "committed_end_date", "committed_slip", "effort_level", "baseline_approved_by", "baseline_approved_at", "my_open_tasks", "my_next_due", "my_hours", "created_in", "supported_by"];
 
 // 2026-10-04 (Sandra): owner lens = what an owner acts on -- lifecycle
 // (WBS Status), delivery (Status/Health/Phase/Due/Progress), effort
@@ -439,7 +446,7 @@ const PROJECT_OWNER_VISIBLE = new Set(["project_number", "name", "status", "heal
 // Due date has moved since Start Project).
 const PROJECT_ACTIVE_PORTFOLIO_VISIBLE = new Set(["project_number", "priority", "name", "owner", "status", "health", "phase", "end_date", "committed_slip", "actual_progress", "my_open_tasks", "my_next_due", "my_hours"]);
 const PROJECT_FULL_PORTFOLIO_VISIBLE = new Set([...PROJECT_ACTIVE_PORTFOLIO_VISIBLE]);
-const PROJECT_ORG_VISIBLE = new Set([...PROJECT_OWNER_VISIBLE, "owner", "category", "planning_type", "project_type"]);
+const PROJECT_ORG_VISIBLE = new Set([...PROJECT_OWNER_VISIBLE, "owner", "category", "planning_type", "project_type", "created_in"]);
 
 // phase157c (2026-10-06, Sandra): no hidden scopes. A view's row set comes
 // only from its visible Filters; these translate the old scopes.
@@ -810,6 +817,8 @@ function loadDismissedDoneSuggestions(storageKey: string): Set<string> {
 // before; this only affects what gets displayed for a value nobody can
 // currently edit anyway.
 export function projectStatusOf(p: ProjectRow): string | null {
+  // phase245: a paused Notion import is still Draft underneath, but it IS paused.
+  if (isUnplannedPaused(p)) return "Paused";
   return p.wbs_status === "draft" ? "Not Started" : p.status;
 }
 
@@ -857,6 +866,8 @@ export function healthOf(
 ): { label: string; tone: "success" | "warning" | "danger" | "neutral" | "purple" | "slate" | "gold" } {
   const status = projectStatusOf(p);
   if (status === "Cancelled") return { label: status, tone: "neutral" };
+  // phase245: history from Notion is never judged on time / late.
+  if (status === "Completed" && p.history_only) return { label: "Completed", tone: "neutral" };
   if (status === "Completed") {
     const parentIds = new Set(allTasks.filter((t) => t.parent_task_id).map((t) => t.parent_task_id as string));
     const hasOpen = allTasks.some(
@@ -2098,7 +2109,7 @@ export default function Projects() {
   const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? "—";
   const taskName = (id: string | null) => tasks.find((t) => t.id === id)?.name ?? "—";
   const isProjectOwner = (projectId: string) => projects.find((p) => p.id === projectId)?.owner_id === me?.id;
-  const canEditProject = (p: ProjectRow) => isFullAccess || p.owner_id === me?.id;
+  const canEditProject = (p: ProjectRow) => isFullAccess || (p.owner_id === me?.id && !p.history_only);
   // 2026-09-03 (Sandra: "lock the changing of project status if baseline
   // is not locked yet ... the only time status and phase be available is
   // if the baseline status is WBS Locked") -- mirrors the existing
@@ -2106,7 +2117,7 @@ export default function Projects() {
   // inverted: those 3 fields lock ONCE a project leaves Draft, Status
   // locks WHILE it's still in Draft (a Draft project is forced to stay
   // "Not Started" until Start Project happens).
-  const canEditStatus = (p: ProjectRow) => canEditProject(p) && p.wbs_status !== "draft";
+  const canEditStatus = (p: ProjectRow) => canEditProject(p) && (p.wbs_status !== "draft" || isUnplannedPaused(p));
   // 2026-09-08 (Sandra: "if a project WBS is in Draft the Status is not
   // Started and the only options for phases are scoping, queued or
   // backlog. the phases should be changeable even if draft WBS but only
@@ -2194,6 +2205,27 @@ export default function Projects() {
   }
 
   function changeProjectStatus(p: ProjectRow, newStatus: string | null) {
+    // phase245: a paused Notion import has no Tempo plan yet. Resume puts it
+    // in Draft to be planned; Cancel closes it (both finished by the database).
+    if (isUnplannedPaused(p)) {
+      if (newStatus !== "In Progress" && newStatus !== "Cancelled") return;
+      const cancelling = newStatus === "Cancelled";
+      void confirm({
+        title: cancelling ? "Cancel this project?" : "Resume this project?",
+        message: cancelling
+          ? `"${p.name}" will be marked Cancelled and can't be reopened.`
+          : `"${p.name}" came from Notion and has no plan in Tempo yet. It moves to Draft so you can plan it on its WBS page.`,
+        confirmLabel: cancelling ? "Cancel project" : "Resume as Draft",
+        cancelLabel: "Go back",
+        danger: cancelling,
+      }).then(async (ok) => {
+        if (!ok) return;
+        const { error } = await supabase.from("projects").update({ status: cancelling ? "Cancelled" : "Not Started" }).eq("id", p.id);
+        if (error) alert(friendlyError(cancelling ? "cancel the project" : "resume the project", error));
+        await loadAll();
+      });
+      return;
+    }
     if (p.wbs_status === "draft") {
       alert({ title: "Project hasn't started yet", message: `"${p.name}" stays Not Started until you use Start Project on its WBS page.` });
       return;
@@ -3126,7 +3158,8 @@ export default function Projects() {
     // columns.
     // 2026-09-21: bumped again for the new "project_type" column inserted
     // after Planning Type -- same reasoning.
-    columnOrderVersion: 7,
+    // 8 = phase245: Created In and Supported By added at the end.
+    columnOrderVersion: 8,
     hiddenColumns: [],
     columnWidths: {},
     groupBy: null,
@@ -3206,6 +3239,8 @@ export default function Projects() {
         .filter((t) => !t.is_archived && t.status !== "Cancelled" && t.assignee_id === me?.id)
         .map((t) => t.project_id)
     );
+    // phase245: names recorded as support in Notion count as contributors.
+    for (const p of projects) if (p.history_only && me?.name && p.supported_by?.includes(me.name)) contributedProjectIds.add(p.id);
     const isMine = (p: ProjectRow) => p.owner_id === me?.id;
     const isContribution = (p: ProjectRow) => !isMine(p) && contributedProjectIds.has(p.id);
     const isActive = (p: ProjectRow) => projectStatusOf(p) === "In Progress";
@@ -3233,6 +3268,8 @@ export default function Projects() {
         const statuses = normalizeStageFilter(view.filterStatuses);
         out = out.filter((p) => statuses.includes(projectStageOf(p)));
       }
+      const createdIn = view.filterCreatedIn ?? [];
+      if (createdIn.length > 0) out = out.filter((p) => createdIn.includes(createdInOf(p)));
     }
 
     // System portfolio views intentionally show owned projects first, then
@@ -3242,7 +3279,7 @@ export default function Projects() {
       out.sort((a, b) => {
         const ownerRankA = isMine(a) ? 0 : 1;
         const ownerRankB = isMine(b) ? 0 : 1;
-        return ownerRankA - ownerRankB || (a.project_number ?? 0) - (b.project_number ?? 0);
+        return ownerRankA - ownerRankB || projectNumberSort(a.project_number) - projectNumberSort(b.project_number);
       });
     }
 
@@ -3279,6 +3316,8 @@ export default function Projects() {
         .filter((t) => !t.is_archived && t.status !== "Cancelled" && t.assignee_id === personId)
         .map((t) => t.project_id)
     );
+    // phase245: names recorded as support in Notion count as contributors.
+    for (const p of projects) if (p.history_only && me?.name && p.supported_by?.includes(me.name)) contributedProjectIds.add(p.id);
 
     const ownedProjects = projects.filter((p) => p.owner_id === personId);
     const contributionProjects = projects.filter(
@@ -3327,7 +3366,7 @@ export default function Projects() {
     const meId = me?.id;
     const parentIdSet = new Set(tasks.filter((t) => t.parent_task_id).map((t) => t.parent_task_id as string));
     const taskProject = new Map(tasks.map((t) => [t.id, t.project_id]));
-    for (const p of projects) out.set(p.id, { role: p.owner_id === meId ? "Owner" : null, open: 0, nextDue: null, scoped: 0, spent: 0, hasTasks: false });
+    for (const p of projects) out.set(p.id, { role: p.owner_id === meId ? "Owner" : p.history_only && me?.name && p.supported_by?.includes(me.name) ? "Contributor" : null, open: 0, nextDue: null, scoped: 0, spent: 0, hasTasks: false });
     if (!meId) return out;
     for (const t of tasks) {
       if (t.is_archived || t.assignee_id !== meId || parentIdSet.has(t.id) || t.status === "Cancelled") continue;
@@ -3424,7 +3463,7 @@ export default function Projects() {
         label: "Project ID",
         defaultWidth: 100,
         maxWidth: 120,
-        render: (p) => <span>P-{String(p.project_number).padStart(4, "0")}</span>,
+        render: (p) => <span>{projectCode(p.project_number)}</span>,
       },
       {
         // Same 2026-09-07 request -- created_at is the same column that
@@ -3448,7 +3487,7 @@ export default function Projects() {
         defaultWidth: 110,
         maxWidth: 130,
         render: (p) => {
-          const closedAt = closedAtByProjectId[p.id];
+          const closedAt = closedAtByProjectId[p.id] ?? (p.history_only ? p.completed_at : null);
           return <span>{closedAt ? formatDate(closedAt.slice(0, 10)) : "—"}</span>;
         },
       },
@@ -3957,6 +3996,28 @@ export default function Projects() {
           );
         },
       },
+      {
+        // phase245 (Sandra): where the project started its life.
+        key: "created_in",
+        label: "Created In",
+        defaultWidth: 100,
+        maxWidth: 130,
+        render: (p) => {
+          const c = createdInOf(p);
+          const hint = c === "Tempo" ? "Created in Tempo" : p.history_only ? "Imported from Notion. Finished before Tempo, so it's a read-only record." : "Started in Notion, now tracked in Tempo.";
+          return <span className={`status-pill ${c === "Notion" ? "purple" : "neutral"}`} title={hint}>{c}</span>;
+        },
+      },
+      {
+        key: "supported_by",
+        label: "Supported By",
+        defaultWidth: 200,
+        maxWidth: 320,
+        render: (p) => {
+          const names = p.supported_by?.join(", ");
+          return <span title={names ? `From Notion: ${names}` : "Only recorded for projects that came from Notion"} style={names ? undefined : { color: "var(--muted)" }}>{names || "—"}</span>;
+        },
+      },
     ],
     [people, projects, me, tasks, holidayDates, projectViews.activeView.progressDisplay, projectViews.activeView.priorityDisplay, projectViews.activeView.complexityDisplay, noteCounts, timeEntries, deletedSpentHours, projectCategoryOptions, categoryIconMap, categoryToneMap, projectPhases, phaseStatusMapping, activePhaseNames, projectPlanningTypes, projectTypes, closedAtByProjectId, baselineApprovalByProjectId, myStatsByProject]
   );
@@ -4110,6 +4171,13 @@ export default function Projects() {
       getTone: (p) => categoryToneMap[p.category ?? ""] ?? "neutral",
       // projectCategoryOptions is already sort_order-ordered from Site Settings.
       allGroups: () => [...projectCategoryOptions, "Uncategorized"],
+    },
+    {
+      key: "created_in",
+      label: "Created In",
+      getGroup: (p) => createdInOf(p),
+      getTone: (p) => (createdInOf(p) === "Notion" ? "purple" : "neutral"),
+      allGroups: () => [...CREATED_IN_OPTIONS],
     },
     {
       key: "source",
@@ -4353,11 +4421,11 @@ export default function Projects() {
 
   const projectSortOptions: SortOption<ProjectRow>[] = [
     { key: "name", label: "Project", getValue: (p) => p.name ?? "" },
-    { key: "project_number", label: "Project ID", getValue: (p) => p.project_number },
+    { key: "project_number", label: "Project ID", getValue: (p) => projectNumberSort(p.project_number) },
     { key: "committed_end_date", label: "Committed End", getValue: (p) => (p.committed_end_date ? new Date(p.committed_end_date).getTime() : null) },
     { key: "committed_slip", label: "vs Committed", getValue: (p) => projectCommittedSlip(p).days },
     { key: "created_at", label: "Created", getValue: (p) => new Date(p.created_at).getTime() },
-    { key: "closed_at", label: "Closed", getValue: (p) => (closedAtByProjectId[p.id] ? new Date(closedAtByProjectId[p.id]).getTime() : -1) },
+    { key: "closed_at", label: "Closed", getValue: (p) => { const c = closedAtByProjectId[p.id] ?? (p.history_only ? p.completed_at : null); return c ? new Date(c).getTime() : -1; } },
     {
       key: "baseline_approved_by",
       label: "Baseline Approved By",
@@ -4373,6 +4441,7 @@ export default function Projects() {
     { key: "status", label: "Stage", getValue: (p) => (PROJECT_STAGES as readonly string[]).indexOf(projectStageOf(p)) },
     { key: "phase", label: "Phase", getValue: (p) => activePhaseNames.indexOf(p.phase ?? "") },
     { key: "category", label: "Category", getValue: (p) => p.category ?? "" },
+    { key: "created_in", label: "Created In", getValue: (p) => createdInOf(p) },
     { key: "source", label: "Source", getValue: (p) => projectSources.find((s) => s.id === p.source_id)?.name ?? "" },
     { key: "planning_type", label: "Planning Type", getValue: (p) => projectPlanningTypes.find((t) => t.id === p.planning_type_id)?.name ?? "" },
     { key: "project_type", label: "Project Type", getValue: (p) => projectTypes.find((t) => t.id === p.project_type_id)?.name ?? "" },
@@ -6785,6 +6854,13 @@ export default function Projects() {
                   selected: projectViews.activeView.filterMyRole ?? [],
                   onChange: (next) => updateProjectView({ filterMyRole: next as TableView["filterMyRole"] }),
                 },
+                {
+                  key: "created_in",
+                  label: "Created in",
+                  options: CREATED_IN_OPTIONS.map((v) => ({ value: v, label: v })),
+                  selected: projectViews.activeView.filterCreatedIn ?? [],
+                  onChange: (next) => updateProjectView({ filterCreatedIn: next as TableView["filterCreatedIn"] }),
+                },
               ]}
               propertyLockInfo={projectTimelinePropertyLockInfo}
               hideGroupBy={projectViews.activeView.viewType === "calendar"}
@@ -6837,8 +6913,11 @@ export default function Projects() {
           filterPersonIds={resolveFilterPersonIds(projectViews.activeView)}
           filterStatuses={projectViews.activeView.filterStatuses ?? []}
           statusFilterLabel="Stage"
-          extraFilterParts={(projectViews.activeView.filterMyRole ?? []).length ? [`My role: ${(projectViews.activeView.filterMyRole ?? []).map((r) => (r === "owner" ? "Owner" : "Contributor")).join(", ")}`] : []}
-          onClearFilter={() => updateProjectView({ filterPersonIds: [], filterStatuses: [], filterMyRole: [] })}
+          extraFilterParts={[
+            ...((projectViews.activeView.filterMyRole ?? []).length ? [`My role: ${(projectViews.activeView.filterMyRole ?? []).map((r) => (r === "owner" ? "Owner" : "Contributor")).join(", ")}`] : []),
+            ...((projectViews.activeView.filterCreatedIn ?? []).length ? [`Created in: ${(projectViews.activeView.filterCreatedIn ?? []).join(", ")}`] : []),
+          ]}
+          onClearFilter={() => updateProjectView({ filterPersonIds: [], filterStatuses: [], filterMyRole: [], filterCreatedIn: [] })}
           containerRef={setProjectPillsRowEl}
         />
         {projectViews.activeView.viewType !== "board" && projectViews.activeView.viewType !== "timeline" && selectedProjectIds.length > 0 && (
